@@ -9,11 +9,26 @@ import {
   initialCameraState,
 } from './cameraState'
 
-interface VideoDimensions {
-  width: number
-  height: number
+import {
+  getCanvasBackingSize,
+  getContainedVideoRect,
+  mapNormalizedPointToStage,
+  type Size2D,
+} from './videoGeometry'
+
+
+interface CornerMarker {
+  label: string
+  point: { x: number; y: number }
+  color: string
 }
 
+const CORNER_MARKERS: CornerMarker[] = [
+  { label: '(0,0)', point: { x: 0, y: 0 }, color: '#ef4444' },
+  { label: '(1,0)', point: { x: 1, y: 0 }, color: '#22c55e' },
+  { label: '(0,1)', point: { x: 0, y: 1 }, color: '#3b82f6' },
+  { label: '(1,1)', point: { x: 1, y: 1 }, color: '#eab308' },
+]
 function stopStreamTracks(stream: MediaStream) {
   const tracks = stream.getTracks()
   for (const track of tracks) {
@@ -23,13 +38,81 @@ function stopStreamTracks(stream: MediaStream) {
 
 function App() {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
-  const [videoDimensions, setVideoDimensions] = useState<VideoDimensions | null>(null)
+  const overlayCanvasRef = useRef<HTMLCanvasElement>(null)
+  const [stageSize, setStageSize] = useState<Size2D>({ width: 0, height: 0 })
+  const [videoDimensions, setVideoDimensions] = useState<Size2D | null>(null)
+  const [showCornerDots, setShowCornerDots] = useState(true)
   const cleanupTrackListenersRef = useRef<(() => void) | null>(null)
   const cameraRequestRef = useRef(false)
   const requestIdRef = useRef(0)
   const isMountedRef = useRef(false)
   const [cameraState, dispatch] = useReducer(cameraReducer, initialCameraState)
+
+    useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (!entry) return
+
+      const width = Math.round(entry.contentRect.width)
+      const height = Math.round(entry.contentRect.height)
+
+      setStageSize((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height },
+      )
+    })
+
+    observer.observe(stage)
+
+    return () => {
+      observer.disconnect()
+    }
+  }, [])
+
+    useEffect(() => {
+    const canvas = overlayCanvasRef.current
+    if (!canvas) return
+
+    const backing = getCanvasBackingSize(stageSize, window.devicePixelRatio)
+    if (!backing) return
+
+    if (canvas.width !== backing.width || canvas.height !== backing.height) {
+      canvas.width = backing.width
+      canvas.height = backing.height
+    }
+
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    ctx.setTransform(backing.dpr, 0, 0, backing.dpr, 0, 0)
+    ctx.clearRect(0, 0, stageSize.width, stageSize.height)
+
+    if (!showCornerDots || !videoDimensions) {
+      return
+    }
+
+    const videoRect = getContainedVideoRect(videoDimensions, stageSize)
+    if (videoRect) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)'
+      ctx.lineWidth = 2
+      ctx.strokeRect(videoRect.x, videoRect.y, videoRect.width, videoRect.height)
+    }
+
+    for (const marker of CORNER_MARKERS) {
+      const mapped = mapNormalizedPointToStage(marker.point, videoDimensions, stageSize)
+      if (!mapped) continue
+
+      ctx.beginPath()
+      ctx.arc(mapped.x, mapped.y, 7, 0, Math.PI * 2)
+      ctx.fillStyle = marker.color
+      ctx.fill()
+    }
+  }, [stageSize, videoDimensions, showCornerDots])
+
 
   const isRequestStale = (requestId: number) => {
     return !isMountedRef.current || requestId !== requestIdRef.current
@@ -220,6 +303,14 @@ function App() {
               ? `${videoDimensions.width} x ${videoDimensions.height}`
               : 'Not loaded'}
           </p>
+          <label className="corner-toggle">
+            <input
+              type="checkbox"
+              checked={showCornerDots}
+              onChange={(event) => setShowCornerDots(event.target.checked)}
+            />
+            Show corner dots
+          </label>
 
           {cameraState.errorMessage && (
             <div className="camera-error" role="alert">
@@ -228,9 +319,9 @@ function App() {
           )}
         </aside>
 
-        <section className="studio">
+        <section className="studio" >
           <h2>Camera Preview</h2>
-          <div className="camera-stage">
+          <div className="camera-stage" ref={stageRef}>
             <video
               ref={videoRef}
               className="camera-video"
@@ -239,6 +330,11 @@ function App() {
               playsInline
               muted
             />
+          <canvas
+            ref={overlayCanvasRef}
+            className="camera-overlay"
+            aria-hidden="true"
+          />
           </div>
         </section>
       </div>

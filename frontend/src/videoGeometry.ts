@@ -19,6 +19,12 @@ export interface MapVideoOptions {
   mirrored?: boolean
 }
 
+export interface CanvasBackingSize {
+  width: number
+  height: number
+  dpr: number
+}
+
 function isPositiveSize(size: Size2D): boolean {
   return (
     Number.isFinite(size.width) &&
@@ -70,5 +76,22 @@ export function mapNormalizedPointToStage(
   return {
     x: rect.x + effectiveX * rect.width,
     y: rect.y + point.y * rect.height,
+  }
+}
+
+export function getCanvasBackingSize(
+  cssSize: Size2D,
+  rawDpr = 1,
+): CanvasBackingSize | null {
+  if (!isPositiveSize(cssSize)) {
+    return null
+  }
+
+  const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1
+
+  return {
+    width: Math.max(1, Math.round(cssSize.width * dpr)),
+    height: Math.max(1, Math.round(cssSize.height * dpr)),
+    dpr,
   }
 }
