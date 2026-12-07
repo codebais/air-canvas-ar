@@ -271,7 +271,7 @@ function App() {
   return (
     <main className="app-shell">
       <header className="topbar">
-        <h1>Air Canvas</h1>~
+        <h1>Air Canvas</h1>
         <p className="camera-status" role="status" aria-live="polite">
           Camera Status: {cameraState.status}
         </p>
