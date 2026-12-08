@@ -140,6 +140,26 @@ body {
   cursor: pointer;
 }
 
+.model-status {
+  margin: 12px 0 0;
+  font-size: 0.9rem;
+}
+
+.retry-model-button {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px solid #d9827b;
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: #7a271a;
+  cursor: pointer;
+}
+
+.retry-model-button:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: 2px;
+}
+
 /* Responsive layout */
 @media (max-width: 768px) {
   .workspace {

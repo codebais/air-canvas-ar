@@ -40,3 +40,34 @@ export function closeHandLandmarker(landmarker: HandLandmarker | null): void {
     landmarker.close()
   }
 }
+
+let sharedLandmarkerPromise: Promise<HandLandmarker> | null = null
+
+export function getSharedHandLandmarker(
+  config: HandLandmarkerConfig = {},
+): Promise<HandLandmarker> {
+  if (!sharedLandmarkerPromise) {
+    sharedLandmarkerPromise = createHandLandmarker(config).catch((error) => {
+      sharedLandmarkerPromise = null
+      throw error
+    })
+  }
+
+  return sharedLandmarkerPromise
+}
+
+export async function disposeSharedHandLandmarker(): Promise<void> {
+  const currentPromise = sharedLandmarkerPromise
+  sharedLandmarkerPromise = null
+
+  if (!currentPromise) {
+    return
+  }
+
+  try {
+    const landmarker = await currentPromise
+    closeHandLandmarker(landmarker)
+  } catch {
+    // Ignore errors from an already-failed load during cleanup.
+  }
+}

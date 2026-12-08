@@ -16,6 +16,13 @@ import {
   type Size2D,
 } from './videoGeometry'
 
+import {
+  getHandModelErrorMessage,
+  handModelReducer,
+  initialHandModelState,
+} from './handModelState'
+import { getSharedHandLandmarker, type HandLandmarker } from './handTracker'
+
 
 interface CornerMarker {
   label: string
@@ -46,6 +53,8 @@ function App() {
   const [showCornerDots, setShowCornerDots] = useState(true)
   const cleanupTrackListenersRef = useRef<(() => void) | null>(null)
   const cameraRequestRef = useRef(false)
+  const handLandmarkerRef = useRef<HandLandmarker | null>(null)
+  const [modelState, dispatchModel] = useReducer(handModelReducer, initialHandModelState)
   const requestIdRef = useRef(0)
   const isMountedRef = useRef(false)
   const [cameraState, dispatch] = useReducer(cameraReducer, initialCameraState)
@@ -113,6 +122,49 @@ function App() {
     }
   }, [stageSize, videoDimensions, showCornerDots])
 
+
+    const loadHandModel = useCallback(async (isStillActive: () => boolean) => {
+    if (handLandmarkerRef.current) return
+
+    dispatchModel({ type: 'LOAD_START' })
+
+    try {
+      const landmarker = await getSharedHandLandmarker()
+      if (!isStillActive()) return
+
+      handLandmarkerRef.current = landmarker
+      dispatchModel({ type: 'LOAD_SUCCESS' })
+    } catch (error) {
+      if (!isStillActive()) return
+
+      const message = getHandModelErrorMessage(error)
+      console.error('Hand model error:', message, error)
+      dispatchModel({
+        type: 'LOAD_FAILED',
+        message,
+      })
+    }
+  }, [])
+
+  const retryHandModel = () => {
+    void loadHandModel(() => isMountedRef.current)
+  }
+
+  useEffect(() => {
+    let isEffectActive = true
+
+    const startInitialLoad = async () => {
+      await Promise.resolve()
+      if (!isEffectActive) return
+      await loadHandModel(() => isEffectActive && isMountedRef.current)
+    }
+
+    void startInitialLoad()
+
+    return () => {
+      isEffectActive = false
+    }
+  }, [loadHandModel])
 
   const isRequestStale = (requestId: number) => {
     return !isMountedRef.current || requestId !== requestIdRef.current
@@ -311,6 +363,23 @@ function App() {
             />
             Show corner dots
           </label>
+
+                  <p className="model-status" role="status" aria-live="polite">
+          Hand Model: {modelState.status}
+        </p>
+
+        {modelState.errorMessage && (
+          <div className="camera-error" role="alert">
+            <p>{modelState.errorMessage}</p>
+            <button
+              type="button"
+              className="retry-model-button"
+              onClick={retryHandModel}
+            >
+              retry model
+            </button>
+          </div>
+        )}
 
           {cameraState.errorMessage && (
             <div className="camera-error" role="alert">
