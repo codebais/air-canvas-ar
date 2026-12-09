@@ -21,7 +21,13 @@ import {
   handModelReducer,
   initialHandModelState,
 } from './handModelState'
-import { getSharedHandLandmarker, type HandLandmarker, type HandLandmarkerResult, } from './handTracker'
+
+import {
+  acquireSharedHandLandmarker,
+  releaseSharedHandLandmarker,
+  type HandLandmarker,
+  type HandLandmarkerResult,
+} from './handTracker'
 
 import {
   getNextMonotonicTimestamp,
@@ -139,7 +145,7 @@ function App() {
     dispatchModel({ type: 'LOAD_START' })
 
     try {
-      const landmarker = await getSharedHandLandmarker()
+      const landmarker = await acquireSharedHandLandmarker()
       if (!isStillActive()) return
 
       handLandmarkerRef.current = landmarker
@@ -185,6 +191,7 @@ function App() {
     }
 
     let isLoopActive = true
+    const statsElement = trackingStatsRef.current
     lastVideoTimeRef.current = -1
     let processedCount = 0
     let skippedCount = 0
@@ -212,18 +219,21 @@ function App() {
             lastInferenceTimestampRef.current,
           )
           lastInferenceTimestampRef.current = timestampMs
-
-          latestHandResultRef.current = landmarker.detectForVideo(video, timestampMs)
-          processedCount += 1
+          try {
+            latestHandResultRef.current = landmarker.detectForVideo(video, timestampMs)
+            processedCount += 1
+          } catch (error) {
+            console.error('Hand inference error:', error)
+          }
         } else {
           skippedCount += 1
         }
 
         const nowMs = performance.now()
-        if (trackingStatsRef.current && nowMs - lastStatsUpdateMs >= 250) {
+        if (statsElement && nowMs - lastStatsUpdateMs >= 250) {
           lastStatsUpdateMs = nowMs
           const handsDetected = latestHandResultRef.current?.landmarks.length ?? 0
-          trackingStatsRef.current.textContent =
+          statsElement.textContent =
             `Frames: ${processedCount} processed, ${skippedCount} skipped (hands: ${handsDetected})`
         }
       }
@@ -240,6 +250,11 @@ function App() {
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current)
         rafIdRef.current = null
+      }
+      latestHandResultRef.current = null
+      lastVideoTimeRef.current = -1
+      if (statsElement) {
+        statsElement.textContent = 'Frames: idle'
       }
     }
   }, [isCameraLive, isModelReady])
@@ -391,6 +406,8 @@ function App() {
       requestIdRef.current += 1
       cameraRequestRef.current = false
       clearActiveStream()
+      handLandmarkerRef.current = null
+      releaseSharedHandLandmarker()
     }
   }, [clearActiveStream])
 

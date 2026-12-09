@@ -42,6 +42,7 @@ export function closeHandLandmarker(landmarker: HandLandmarker | null): void {
 }
 
 let sharedLandmarkerPromise: Promise<HandLandmarker> | null = null
+let disposeTimerId: ReturnType<typeof setTimeout> | null = null
 
 export function getSharedHandLandmarker(
   config: HandLandmarkerConfig = {},
@@ -57,6 +58,11 @@ export function getSharedHandLandmarker(
 }
 
 export async function disposeSharedHandLandmarker(): Promise<void> {
+  if (disposeTimerId !== null) {
+    clearTimeout(disposeTimerId)
+    disposeTimerId = null
+  }
+
   const currentPromise = sharedLandmarkerPromise
   sharedLandmarkerPromise = null
 
@@ -70,4 +76,26 @@ export async function disposeSharedHandLandmarker(): Promise<void> {
   } catch {
     // Ignore errors from an already-failed load during cleanup.
   }
+}
+
+export function acquireSharedHandLandmarker(
+  config: HandLandmarkerConfig = {},
+): Promise<HandLandmarker> {
+  if (disposeTimerId !== null) {
+    clearTimeout(disposeTimerId)
+    disposeTimerId = null
+  }
+
+  return getSharedHandLandmarker(config)
+}
+
+export function releaseSharedHandLandmarker(): void {
+  if (disposeTimerId !== null) {
+    return
+  }
+
+  disposeTimerId = setTimeout(() => {
+    disposeTimerId = null
+    void disposeSharedHandLandmarker()
+  }, 0)
 }
