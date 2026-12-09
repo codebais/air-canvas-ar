@@ -21,7 +21,12 @@ import {
   handModelReducer,
   initialHandModelState,
 } from './handModelState'
-import { getSharedHandLandmarker, type HandLandmarker } from './handTracker'
+import { getSharedHandLandmarker, type HandLandmarker, type HandLandmarkerResult, } from './handTracker'
+
+import {
+  getNextMonotonicTimestamp,
+  shouldProcessVideoFrame,
+} from './frameLoop'
 
 
 interface CornerMarker {
@@ -58,6 +63,11 @@ function App() {
   const requestIdRef = useRef(0)
   const isMountedRef = useRef(false)
   const [cameraState, dispatch] = useReducer(cameraReducer, initialCameraState)
+  const latestHandResultRef = useRef<HandLandmarkerResult | null>(null)
+  const lastVideoTimeRef = useRef(-1)
+  const lastInferenceTimestampRef = useRef(-1)
+  const rafIdRef = useRef<number | null>(null)
+  const trackingStatsRef = useRef<HTMLParagraphElement>(null)
 
     useEffect(() => {
     const stage = stageRef.current
@@ -165,6 +175,74 @@ function App() {
       isEffectActive = false
     }
   }, [loadHandModel])
+
+    const isCameraLive = cameraState.status === 'live'
+  const isModelReady = modelState.status === 'ready'
+
+  useEffect(() => {
+    if (!isCameraLive || !isModelReady) {
+      return
+    }
+
+    let isLoopActive = true
+    lastVideoTimeRef.current = -1
+    let processedCount = 0
+    let skippedCount = 0
+    let lastStatsUpdateMs = 0
+
+    const processFrame = () => {
+      if (!isLoopActive) return
+
+      const video = videoRef.current
+      const landmarker = handLandmarkerRef.current
+
+      if (video && landmarker) {
+        if (
+          shouldProcessVideoFrame({
+            readyState: video.readyState,
+            videoWidth: video.videoWidth,
+            videoHeight: video.videoHeight,
+            currentTime: video.currentTime,
+            lastProcessedTime: lastVideoTimeRef.current,
+          })
+        ) {
+          lastVideoTimeRef.current = video.currentTime
+          const timestampMs = getNextMonotonicTimestamp(
+            performance.now(),
+            lastInferenceTimestampRef.current,
+          )
+          lastInferenceTimestampRef.current = timestampMs
+
+          latestHandResultRef.current = landmarker.detectForVideo(video, timestampMs)
+          processedCount += 1
+        } else {
+          skippedCount += 1
+        }
+
+        const nowMs = performance.now()
+        if (trackingStatsRef.current && nowMs - lastStatsUpdateMs >= 250) {
+          lastStatsUpdateMs = nowMs
+          const handsDetected = latestHandResultRef.current?.landmarks.length ?? 0
+          trackingStatsRef.current.textContent =
+            `Frames: ${processedCount} processed, ${skippedCount} skipped (hands: ${handsDetected})`
+        }
+      }
+
+      if (isLoopActive) {
+        rafIdRef.current = requestAnimationFrame(processFrame)
+      }
+    }
+
+    rafIdRef.current = requestAnimationFrame(processFrame)
+
+    return () => {
+      isLoopActive = false
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+        rafIdRef.current = null
+      }
+    }
+  }, [isCameraLive, isModelReady])
 
   const isRequestStale = (requestId: number) => {
     return !isMountedRef.current || requestId !== requestIdRef.current
@@ -366,6 +444,10 @@ function App() {
 
                   <p className="model-status" role="status" aria-live="polite">
           Hand Model: {modelState.status}
+        </p>
+
+        <p className="tracking-stats" ref={trackingStatsRef}>
+          Frames: idle
         </p>
 
         {modelState.errorMessage && (

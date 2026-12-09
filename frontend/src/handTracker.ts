@@ -1,6 +1,6 @@
-import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision'
+import { FilesetResolver, HandLandmarker, type HandLandmarkerResult, } from '@mediapipe/tasks-vision'
 
-export type { HandLandmarker }
+export type { HandLandmarker, HandLandmarkerResult }
 
 export const MEDIAPIPE_VISION_VERSION = '1.3.0'
 
