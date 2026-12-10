@@ -13,6 +13,7 @@ import {
   getCanvasBackingSize,
   getContainedVideoRect,
   mapNormalizedPointToStage,
+  type Point2D,
   type Size2D,
 } from './videoGeometry'
 
@@ -26,8 +27,12 @@ import {
   acquireSharedHandLandmarker,
   releaseSharedHandLandmarker,
   type HandLandmarker,
-  type HandLandmarkerResult,
 } from './handTracker'
+
+import {
+  extractHandDebugSample,
+  type HandTipSample,
+} from './handLandmarks'
 
 import {
   getNextMonotonicTimestamp,
@@ -47,6 +52,97 @@ const CORNER_MARKERS: CornerMarker[] = [
   { label: '(0,1)', point: { x: 0, y: 1 }, color: '#3b82f6' },
   { label: '(1,1)', point: { x: 1, y: 1 }, color: '#eab308' },
 ]
+
+interface OverlayRenderOptions {
+  stageSize: Size2D
+  videoDimensions: Size2D | null
+  showCornerDots: boolean
+  showFingerDots: boolean
+  handSample: HandTipSample | null
+}
+
+function drawTipDot(
+  ctx: CanvasRenderingContext2D,
+  point: Point2D,
+  color: string,
+  radius: number,
+) {
+  ctx.beginPath()
+  ctx.arc(point.x, point.y, radius, 0, Math.PI * 2)
+  ctx.fillStyle = color
+  ctx.fill()
+  ctx.lineWidth = 2
+  ctx.strokeStyle = '#ffffff'
+  ctx.stroke()
+}
+
+function renderOverlayCanvas(
+  canvas: HTMLCanvasElement,
+  options: OverlayRenderOptions,
+): void {
+  const { stageSize, videoDimensions, showCornerDots, showFingerDots, handSample } = options
+  const backing = getCanvasBackingSize(stageSize, window.devicePixelRatio)
+  if (!backing) return
+
+  if (canvas.width !== backing.width || canvas.height !== backing.height) {
+    canvas.width = backing.width
+    canvas.height = backing.height
+  }
+
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+
+  ctx.setTransform(backing.dpr, 0, 0, backing.dpr, 0, 0)
+  ctx.clearRect(0, 0, stageSize.width, stageSize.height)
+
+  if (!videoDimensions) {
+    return
+  }
+
+  if (showCornerDots) {
+    const videoRect = getContainedVideoRect(videoDimensions, stageSize)
+    if (videoRect) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)'
+      ctx.lineWidth = 2
+      ctx.strokeRect(videoRect.x, videoRect.y, videoRect.width, videoRect.height)
+    }
+
+    for (const marker of CORNER_MARKERS) {
+      const mapped = mapNormalizedPointToStage(marker.point, videoDimensions, stageSize)
+      if (!mapped) continue
+
+      ctx.beginPath()
+      ctx.arc(mapped.x, mapped.y, 7, 0, Math.PI * 2)
+      ctx.fillStyle = marker.color
+      ctx.fill()
+    }
+  }
+
+  if (showFingerDots && handSample) {
+    const thumbPoint = mapNormalizedPointToStage(handSample.thumbTip, videoDimensions, stageSize)
+    const indexPoint = mapNormalizedPointToStage(handSample.indexTip, videoDimensions, stageSize)
+
+    if (thumbPoint) {
+      drawTipDot(ctx, thumbPoint, '#f97316', 8)
+    }
+
+    if (indexPoint) {
+      drawTipDot(ctx, indexPoint, '#06b6d4', 9)
+    }
+  }
+}
+
+function formatHandSummary(sample: HandTipSample | null): string {
+  if (!sample) {
+    return 'no hand'
+  }
+
+  if (sample.confidence === null) {
+    return sample.handedness
+  }
+
+  return `${sample.handedness} ${Math.round(sample.confidence * 100)}%`
+}
 function stopStreamTracks(stream: MediaStream) {
   const tracks = stream.getTracks()
   for (const track of tracks) {
@@ -62,6 +158,11 @@ function App() {
   const [stageSize, setStageSize] = useState<Size2D>({ width: 0, height: 0 })
   const [videoDimensions, setVideoDimensions] = useState<Size2D | null>(null)
   const [showCornerDots, setShowCornerDots] = useState(true)
+  const [showFingerDots, setShowFingerDots] = useState(true)
+  const stageSizeRef = useRef<Size2D>({ width: 0, height: 0 })
+  const videoDimensionsRef = useRef<Size2D | null>(null)
+  const showCornerDotsRef = useRef(true)
+  const showFingerDotsRef = useRef(true)
   const cleanupTrackListenersRef = useRef<(() => void) | null>(null)
   const cameraRequestRef = useRef(false)
   const handLandmarkerRef = useRef<HandLandmarker | null>(null)
@@ -69,7 +170,7 @@ function App() {
   const requestIdRef = useRef(0)
   const isMountedRef = useRef(false)
   const [cameraState, dispatch] = useReducer(cameraReducer, initialCameraState)
-  const latestHandResultRef = useRef<HandLandmarkerResult | null>(null)
+  const latestHandSampleRef = useRef<HandTipSample | null>(null)
   const lastVideoTimeRef = useRef(-1)
   const lastInferenceTimestampRef = useRef(-1)
   const rafIdRef = useRef<number | null>(null)
@@ -98,45 +199,23 @@ function App() {
     }
   }, [])
 
-    useEffect(() => {
+  useEffect(() => {
+    stageSizeRef.current = stageSize
+    videoDimensionsRef.current = videoDimensions
+    showCornerDotsRef.current = showCornerDots
+    showFingerDotsRef.current = showFingerDots
+
     const canvas = overlayCanvasRef.current
     if (!canvas) return
 
-    const backing = getCanvasBackingSize(stageSize, window.devicePixelRatio)
-    if (!backing) return
-
-    if (canvas.width !== backing.width || canvas.height !== backing.height) {
-      canvas.width = backing.width
-      canvas.height = backing.height
-    }
-
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    ctx.setTransform(backing.dpr, 0, 0, backing.dpr, 0, 0)
-    ctx.clearRect(0, 0, stageSize.width, stageSize.height)
-
-    if (!showCornerDots || !videoDimensions) {
-      return
-    }
-
-    const videoRect = getContainedVideoRect(videoDimensions, stageSize)
-    if (videoRect) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)'
-      ctx.lineWidth = 2
-      ctx.strokeRect(videoRect.x, videoRect.y, videoRect.width, videoRect.height)
-    }
-
-    for (const marker of CORNER_MARKERS) {
-      const mapped = mapNormalizedPointToStage(marker.point, videoDimensions, stageSize)
-      if (!mapped) continue
-
-      ctx.beginPath()
-      ctx.arc(mapped.x, mapped.y, 7, 0, Math.PI * 2)
-      ctx.fillStyle = marker.color
-      ctx.fill()
-    }
-  }, [stageSize, videoDimensions, showCornerDots])
+    renderOverlayCanvas(canvas, {
+      stageSize,
+      videoDimensions,
+      showCornerDots,
+      showFingerDots,
+      handSample: latestHandSampleRef.current,
+    })
+  }, [stageSize, videoDimensions, showCornerDots, showFingerDots])
 
 
     const loadHandModel = useCallback(async (isStillActive: () => boolean) => {
@@ -192,6 +271,7 @@ function App() {
 
     let isLoopActive = true
     const statsElement = trackingStatsRef.current
+    const canvas = overlayCanvasRef.current
     lastVideoTimeRef.current = -1
     let processedCount = 0
     let skippedCount = 0
@@ -220,8 +300,19 @@ function App() {
           )
           lastInferenceTimestampRef.current = timestampMs
           try {
-            latestHandResultRef.current = landmarker.detectForVideo(video, timestampMs)
+            const result = landmarker.detectForVideo(video, timestampMs)
+            latestHandSampleRef.current = extractHandDebugSample(result)
             processedCount += 1
+
+            if (canvas) {
+              renderOverlayCanvas(canvas, {
+                stageSize: stageSizeRef.current,
+                videoDimensions: videoDimensionsRef.current,
+                showCornerDots: showCornerDotsRef.current,
+                showFingerDots: showFingerDotsRef.current,
+                handSample: latestHandSampleRef.current,
+              })
+            }
           } catch (error) {
             console.error('Hand inference error:', error)
           }
@@ -232,9 +323,9 @@ function App() {
         const nowMs = performance.now()
         if (statsElement && nowMs - lastStatsUpdateMs >= 250) {
           lastStatsUpdateMs = nowMs
-          const handsDetected = latestHandResultRef.current?.landmarks.length ?? 0
+          const handSummary = formatHandSummary(latestHandSampleRef.current)
           statsElement.textContent =
-            `Frames: ${processedCount} processed, ${skippedCount} skipped (hands: ${handsDetected})`
+            `Frames: ${processedCount} processed, ${skippedCount} skipped (${handSummary})`
         }
       }
 
@@ -251,8 +342,17 @@ function App() {
         cancelAnimationFrame(rafIdRef.current)
         rafIdRef.current = null
       }
-      latestHandResultRef.current = null
+      latestHandSampleRef.current = null
       lastVideoTimeRef.current = -1
+      if (canvas) {
+        renderOverlayCanvas(canvas, {
+          stageSize: stageSizeRef.current,
+          videoDimensions: videoDimensionsRef.current,
+          showCornerDots: showCornerDotsRef.current,
+          showFingerDots: showFingerDotsRef.current,
+          handSample: null,
+        })
+      }
       if (statsElement) {
         statsElement.textContent = 'Frames: idle'
       }
@@ -457,6 +557,14 @@ function App() {
               onChange={(event) => setShowCornerDots(event.target.checked)}
             />
             Show corner dots
+          </label>
+          <label className="corner-toggle">
+            <input
+              type="checkbox"
+              checked={showFingerDots}
+              onChange={(event) => setShowFingerDots(event.target.checked)}
+            />
+            Show index &amp; thumb dots
           </label>
 
                   <p className="model-status" role="status" aria-live="polite">
