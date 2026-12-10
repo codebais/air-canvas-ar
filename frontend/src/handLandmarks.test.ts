@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  extractHandDebugSample,
+  EMPTY_HAND_TRACKING_FRAME,
+  extractHandTrackingFrame,
   HAND_LANDMARK_COUNT,
   INDEX_FINGER_TIP_INDEX,
   THUMB_TIP_INDEX,
@@ -16,44 +17,44 @@ function makeFakeLandmarks() {
   }))
 }
 
-describe('extractHandDebugSample', () => {
-  it('returns null when result is empty or has zero hands', () => {
-    expect(extractHandDebugSample(null)).toBeNull()
-    expect(extractHandDebugSample(undefined)).toBeNull()
+describe('extractHandTrackingFrame', () => {
+  it('returns an empty frame when result is missing or has zero hands', () => {
+    expect(extractHandTrackingFrame(null)).toEqual(EMPTY_HAND_TRACKING_FRAME)
+    expect(extractHandTrackingFrame(undefined)).toEqual(EMPTY_HAND_TRACKING_FRAME)
     expect(
-      extractHandDebugSample({
+      extractHandTrackingFrame({
         landmarks: [],
         worldLandmarks: [],
         handedness: [],
         handednesses: [],
       }),
-    ).toBeNull()
+    ).toEqual(EMPTY_HAND_TRACKING_FRAME)
   })
 
-  it('returns null when a hand has fewer than 21 landmarks or invalid points', () => {
+  it('returns an empty frame when landmarks are incomplete or invalid', () => {
     const incomplete = makeFakeLandmarks().slice(0, 10)
     expect(
-      extractHandDebugSample({
+      extractHandTrackingFrame({
         landmarks: [incomplete],
         worldLandmarks: [],
         handedness: [],
         handednesses: [],
       }),
-    ).toBeNull()
+    ).toEqual(EMPTY_HAND_TRACKING_FRAME)
 
     const withNan = makeFakeLandmarks()
     withNan[INDEX_FINGER_TIP_INDEX] = { x: Number.NaN, y: 0.5, z: 0, visibility: 1 }
     expect(
-      extractHandDebugSample({
+      extractHandTrackingFrame({
         landmarks: [withNan],
         worldLandmarks: [],
         handedness: [],
         handednesses: [],
       }),
-    ).toBeNull()
+    ).toEqual(EMPTY_HAND_TRACKING_FRAME)
   })
 
-  it('extracts thumb tip (4), index tip (8), handedness, and confidence', () => {
+  it('extracts 21 typed landmarks, thumb tip (4), index tip (8), handedness, and confidence', () => {
     const landmarks = makeFakeLandmarks()
     landmarks[THUMB_TIP_INDEX] = { x: 0.25, y: 0.65, z: 0, visibility: 1 }
     landmarks[INDEX_FINGER_TIP_INDEX] = { x: 0.4, y: 0.3, z: 0, visibility: 1 }
@@ -65,12 +66,13 @@ describe('extractHandDebugSample', () => {
       handednesses: [],
     }
 
-    expect(extractHandDebugSample(result)).toEqual({
-      thumbTip: { x: 0.25, y: 0.65 },
-      indexTip: { x: 0.4, y: 0.3 },
-      handedness: 'Right',
-      confidence: 0.96,
-    })
+    const frame = extractHandTrackingFrame(result)
+    expect(frame.hasHand).toBe(true)
+    expect(frame.hand?.landmarks).toHaveLength(HAND_LANDMARK_COUNT)
+    expect(frame.hand?.thumbTip).toEqual({ x: 0.25, y: 0.65 })
+    expect(frame.hand?.indexTip).toEqual({ x: 0.4, y: 0.3 })
+    expect(frame.hand?.handedness).toBe('Right')
+    expect(frame.hand?.confidence).toBe(0.96)
   })
 
   it('falls back cleanly when handedness metadata is missing', () => {
@@ -83,11 +85,9 @@ describe('extractHandDebugSample', () => {
       handednesses: [],
     }
 
-    expect(extractHandDebugSample(result)).toEqual({
-      thumbTip: { x: 0.04, y: 0.08 },
-      indexTip: { x: 0.08, y: 0.16 },
-      handedness: 'Unknown',
-      confidence: null,
-    })
+    const frame = extractHandTrackingFrame(result)
+    expect(frame.hasHand).toBe(true)
+    expect(frame.hand?.handedness).toBe('Unknown')
+    expect(frame.hand?.confidence).toBeNull()
   })
 })
