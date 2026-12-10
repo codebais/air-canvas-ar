@@ -75,19 +75,103 @@ describe('extractHandTrackingFrame', () => {
     expect(frame.hand?.confidence).toBe(0.96)
   })
 
-  it('falls back cleanly when handedness metadata is missing', () => {
+  it('falls back cleanly when handedness metadata is missing or invalid', () => {
     const landmarks = makeFakeLandmarks()
 
-    const result: HandLandmarkerResult = {
+    const missingHandedness: HandLandmarkerResult = {
       landmarks: [landmarks],
       worldLandmarks: [],
       handedness: [],
       handednesses: [],
     }
 
-    const frame = extractHandTrackingFrame(result)
+    const frame = extractHandTrackingFrame(missingHandedness)
     expect(frame.hasHand).toBe(true)
     expect(frame.hand?.handedness).toBe('Unknown')
     expect(frame.hand?.confidence).toBeNull()
+
+    const invalidCategory: HandLandmarkerResult = {
+      landmarks: [landmarks],
+      worldLandmarks: [],
+      handedness: [[{ score: Number.NaN, index: 0, categoryName: '', displayName: '' }]],
+      handednesses: [],
+    }
+
+    const fallbackFrame = extractHandTrackingFrame(invalidCategory)
+    expect(fallbackFrame.hasHand).toBe(true)
+    expect(fallbackFrame.hand?.handedness).toBe('Unknown')
+    expect(fallbackFrame.hand?.confidence).toBeNull()
+  })
+
+  it('returns an empty frame for invalid or out-of-range handIndex', () => {
+    const result: HandLandmarkerResult = {
+      landmarks: [makeFakeLandmarks()],
+      worldLandmarks: [],
+      handedness: [],
+      handednesses: [],
+    }
+
+    expect(extractHandTrackingFrame(result, -1)).toEqual(EMPTY_HAND_TRACKING_FRAME)
+    expect(extractHandTrackingFrame(result, 0.5)).toEqual(EMPTY_HAND_TRACKING_FRAME)
+    expect(extractHandTrackingFrame(result, Number.NaN)).toEqual(EMPTY_HAND_TRACKING_FRAME)
+    expect(extractHandTrackingFrame(result, 1)).toEqual(EMPTY_HAND_TRACKING_FRAME)
+  })
+
+  it('returns an empty frame if any slot in the 21 landmarks is missing or Infinity', () => {
+    const sparse = makeFakeLandmarks()
+    // Simulate a missing landmark slot even though length stays 21.
+    delete (sparse as unknown[])[12]
+
+    expect(
+      extractHandTrackingFrame({
+        landmarks: [sparse],
+        worldLandmarks: [],
+        handedness: [],
+        handednesses: [],
+      }),
+    ).toEqual(EMPTY_HAND_TRACKING_FRAME)
+
+    const withInfinity = makeFakeLandmarks()
+    withInfinity[0] = { x: 0.5, y: Number.POSITIVE_INFINITY, z: 0, visibility: 1 }
+
+    expect(
+      extractHandTrackingFrame({
+        landmarks: [withInfinity],
+        worldLandmarks: [],
+        handedness: [],
+        handednesses: [],
+      }),
+    ).toEqual(EMPTY_HAND_TRACKING_FRAME)
+
+    expect(extractHandTrackingFrame({} as HandLandmarkerResult)).toEqual(
+      EMPTY_HAND_TRACKING_FRAME,
+    )
+  })
+
+  it('selects only one hand from multiple detected hands', () => {
+    const firstHand = makeFakeLandmarks()
+    firstHand[INDEX_FINGER_TIP_INDEX] = { x: 0.2, y: 0.3, z: 0, visibility: 1 }
+
+    const secondHand = makeFakeLandmarks()
+    secondHand[INDEX_FINGER_TIP_INDEX] = { x: 0.8, y: 0.7, z: 0, visibility: 1 }
+
+    const twoHandsResult: HandLandmarkerResult = {
+      landmarks: [firstHand, secondHand],
+      worldLandmarks: [],
+      handedness: [
+        [{ score: 0.91, index: 0, categoryName: 'Left', displayName: 'Left' }],
+        [{ score: 0.98, index: 1, categoryName: 'Right', displayName: 'Right' }],
+      ],
+      handednesses: [],
+    }
+
+    const defaultSelected = extractHandTrackingFrame(twoHandsResult)
+    expect(defaultSelected.hand?.indexTip).toEqual({ x: 0.2, y: 0.3 })
+    expect(defaultSelected.hand?.handedness).toBe('Left')
+
+    const secondSelected = extractHandTrackingFrame(twoHandsResult, 1)
+    expect(secondSelected.hand?.indexTip).toEqual({ x: 0.8, y: 0.7 })
+    expect(secondSelected.hand?.handedness).toBe('Right')
+    expect(secondSelected.hand?.confidence).toBe(0.98)
   })
 })
