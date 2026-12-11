@@ -34,8 +34,9 @@ function App() {
 
   const handleTrackingFrame = useCallback(
     (handFrame: HandTrackingFrame, video: HTMLVideoElement, nowMs: number) => {
-      const poseFrame = processPoseFrame(video, nowMs)
-      drawFrame({ handFrame, poseFrame })
+      const poseResult = processPoseFrame(video, nowMs)
+      drawFrame({ handFrame, poseFrame: poseResult.frame })
+      return { poseInferenceMs: poseResult.inferenceMs }
     },
     [processPoseFrame, drawFrame],
   )

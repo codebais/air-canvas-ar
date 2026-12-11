@@ -11,13 +11,23 @@ import {
   releaseSharedHandLandmarker,
   type HandLandmarker,
 } from './handTracker'
+import { getErrorDetails, logger } from './logger'
+import { createTrackingMetricsSampler } from './trackingMetrics'
 import { useVisionModel } from './useVisionModel'
+
+export interface HandFrameCallbackResult {
+  poseInferenceMs?: number | null
+}
 
 export interface UseHandTrackingOptions {
   videoRef: RefObject<HTMLVideoElement | null>
   isCameraLive: boolean
   handIndex?: number
-  onFrame?: (frame: HandTrackingFrame, video: HTMLVideoElement, nowMs: number) => void
+  onFrame?: (
+    frame: HandTrackingFrame,
+    video: HTMLVideoElement,
+    nowMs: number,
+  ) => HandFrameCallbackResult | void
   onReset?: () => void
 }
 
@@ -72,9 +82,8 @@ export function useHandTracking({
 
     let isLoopActive = true
     const statsElement = trackingStatsRef.current
+    const metrics = createTrackingMetricsSampler()
     lastVideoTimeRef.current = -1
-    let processedCount = 0
-    let skippedCount = 0
     let lastStatsUpdateMs = 0
 
     const processFrame = () => {
@@ -101,24 +110,37 @@ export function useHandTracking({
           )
           lastInferenceTimestampRef.current = timestampMs
 
+          const handStartMs = performance.now()
           try {
             const result = landmarker.detectForVideo(video, timestampMs)
+            const handInferenceMs = performance.now() - handStartMs
             const frame = extractHandTrackingFrame(result, handIndex)
             latestFrameRef.current = frame
-            processedCount += 1
-            onFrameRef.current?.(frame, video, nowMs)
+
+            const callbackResult = onFrameRef.current?.(frame, video, nowMs)
+            metrics.recordProcessedFrame({
+              nowMs,
+              handInferenceMs,
+              poseInferenceMs: callbackResult?.poseInferenceMs ?? null,
+            })
+            metrics.maybeLogSample(nowMs)
           } catch (error) {
-            console.error('Hand inference error:', error)
+            const details = getErrorDetails(error)
+            logger.error('tracking.hand.inference_error', {
+              errorName: details.errorName,
+              errorMessage: details.errorMessage,
+            })
           }
         } else {
-          skippedCount += 1
+          metrics.recordSkippedFrame()
         }
 
         if (statsElement && nowMs - lastStatsUpdateMs >= 250) {
           lastStatsUpdateMs = nowMs
+          const snapshot = metrics.getSnapshot()
           const handSummary = formatHandSummary(latestFrameRef.current)
           statsElement.textContent =
-            `Frames: ${processedCount} processed, ${skippedCount} skipped (${handSummary})`
+            `FPS: ${snapshot.processingFps} | Hand: ${snapshot.avgHandInferenceMs}ms | Pose: ${snapshot.avgPoseInferenceMs}ms | Frames: ${snapshot.processedFrames} (${snapshot.skippedFrames} skipped, ${handSummary})`
         }
       }
 
@@ -135,6 +157,7 @@ export function useHandTracking({
         cancelAnimationFrame(rafIdRef.current)
         rafIdRef.current = null
       }
+      metrics.reset()
       latestFrameRef.current = EMPTY_HAND_TRACKING_FRAME
       lastVideoTimeRef.current = -1
       onResetRef.current?.()

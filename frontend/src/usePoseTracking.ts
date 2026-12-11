@@ -4,6 +4,7 @@ import {
   POSE_INFERENCE_INTERVAL_MS,
   shouldRunAtInterval,
 } from './frameLoop'
+import { getErrorDetails, logger } from './logger'
 import {
   DEFAULT_MIN_POSE_CONFIDENCE,
   DEFAULT_POSE_INDEX,
@@ -22,6 +23,11 @@ export interface UsePoseTrackingOptions {
   poseIndex?: number
   minConfidence?: number
   cadenceMs?: number
+}
+
+export interface PoseProcessResult {
+  frame: PoseTrackingFrame
+  inferenceMs: number | null
 }
 
 export function usePoseTracking(options: UsePoseTrackingOptions = {}) {
@@ -44,30 +50,36 @@ export function usePoseTracking(options: UsePoseTrackingOptions = {}) {
   const lastPoseTimestampRef = useRef(-1)
 
   const processPoseFrame = useCallback(
-    (video: HTMLVideoElement, nowMs: number): PoseTrackingFrame => {
+    (video: HTMLVideoElement, nowMs: number): PoseProcessResult => {
       const landmarker = poseLandmarkerRef.current
       if (!landmarker) {
         latestPoseFrameRef.current = EMPTY_POSE_TRACKING_FRAME
-        return EMPTY_POSE_TRACKING_FRAME
+        return { frame: EMPTY_POSE_TRACKING_FRAME, inferenceMs: null }
       }
 
       if (!shouldRunAtInterval(nowMs, lastPoseRunMsRef.current, cadenceMs)) {
-        return latestPoseFrameRef.current
+        return { frame: latestPoseFrameRef.current, inferenceMs: null }
       }
 
       lastPoseRunMsRef.current = nowMs
       const timestampMs = getNextMonotonicTimestamp(nowMs, lastPoseTimestampRef.current)
       lastPoseTimestampRef.current = timestampMs
 
+      const startMs = performance.now()
       try {
         const result = landmarker.detectForVideo(video, timestampMs)
+        const inferenceMs = performance.now() - startMs
         const frame = extractPoseTrackingFrame(result, { poseIndex, minConfidence })
         latestPoseFrameRef.current = frame
-        return frame
+        return { frame, inferenceMs }
       } catch (error) {
-        console.error('Pose inference error:', error)
+        const details = getErrorDetails(error)
+        logger.error('tracking.pose.inference_error', {
+          errorName: details.errorName,
+          errorMessage: details.errorMessage,
+        })
         latestPoseFrameRef.current = EMPTY_POSE_TRACKING_FRAME
-        return EMPTY_POSE_TRACKING_FRAME
+        return { frame: EMPTY_POSE_TRACKING_FRAME, inferenceMs: null }
       }
     },
     [poseLandmarkerRef, poseIndex, minConfidence, cadenceMs],
