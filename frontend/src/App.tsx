@@ -1,5 +1,7 @@
 import './App.css'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
+import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmarks'
+import { EMPTY_POSE_TRACKING_FRAME } from './poseLandmarks'
 import { useCameraStream } from './useCameraStream'
 import { useHandTracking } from './useHandTracking'
 import { usePoseTracking } from './usePoseTracking'
@@ -8,6 +10,7 @@ import { useStageOverlay } from './useStageOverlay'
 function App() {
   const [showCornerDots, setShowCornerDots] = useState(true)
   const [showFingerDots, setShowFingerDots] = useState(true)
+  const [showPoseDots, setShowPoseDots] = useState(true)
 
   const {
     videoRef,
@@ -23,15 +26,34 @@ function App() {
     videoDimensions,
     showCornerDots,
     showFingerDots,
+    showPoseDots,
   })
+
+  const { poseModelState, retryPoseModel, processPoseFrame, clearPoseFrame } =
+    usePoseTracking()
+
+  const handleTrackingFrame = useCallback(
+    (handFrame: HandTrackingFrame, video: HTMLVideoElement, nowMs: number) => {
+      const poseFrame = processPoseFrame(video, nowMs)
+      drawFrame({ handFrame, poseFrame })
+    },
+    [processPoseFrame, drawFrame],
+  )
+
+  const handleTrackingReset = useCallback(() => {
+    clearPoseFrame()
+    drawFrame({
+      handFrame: EMPTY_HAND_TRACKING_FRAME,
+      poseFrame: EMPTY_POSE_TRACKING_FRAME,
+    })
+  }, [clearPoseFrame, drawFrame])
 
   const { modelState, retryHandModel, trackingStatsRef } = useHandTracking({
     videoRef,
     isCameraLive: cameraState.status === 'live',
-    onFrame: drawFrame,
+    onFrame: handleTrackingFrame,
+    onReset: handleTrackingReset,
   })
-
-  const { poseModelState, retryPoseModel } = usePoseTracking()
 
   const isError = cameraState.status === 'error'
   const isRequestingOrLive =
@@ -90,6 +112,15 @@ function App() {
               onChange={(event) => setShowFingerDots(event.target.checked)}
             />
             Show index &amp; thumb dots
+          </label>
+
+          <label className="corner-toggle">
+            <input
+              type="checkbox"
+              checked={showPoseDots}
+              onChange={(event) => setShowPoseDots(event.target.checked)}
+            />
+            Show head &amp; arm dots
           </label>
 
           <p className="model-status" role="status" aria-live="polite">

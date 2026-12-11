@@ -1,4 +1,5 @@
 export const VIDEO_HAVE_CURRENT_DATA = 2
+export const POSE_INFERENCE_INTERVAL_MS = 66
 
 export interface VideoFrameCheckInput {
   readyState: number
@@ -34,4 +35,20 @@ export function getNextMonotonicTimestamp(
   }
 
   return lastTimestampMs + 1
+}
+
+export function shouldRunAtInterval(
+  nowMs: number,
+  lastRunMs: number,
+  intervalMs: number,
+): boolean {
+  if (!Number.isFinite(nowMs) || !Number.isFinite(intervalMs) || intervalMs < 0) {
+    return false
+  }
+
+  if (!Number.isFinite(lastRunMs) || lastRunMs < 0) {
+    return true
+  }
+
+  return nowMs - lastRunMs >= intervalMs
 }

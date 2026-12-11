@@ -1,4 +1,5 @@
 import type { HandTrackingFrame } from './handLandmarks'
+import { type PoseBodyLandmarks, type PoseTrackingFrame } from './poseLandmarks'
 import {
   getCanvasBackingSize,
   getContainedVideoRect,
@@ -25,10 +26,33 @@ export interface OverlayRenderOptions {
   videoDimensions: Size2D | null
   showCornerDots: boolean
   showFingerDots: boolean
+  showPoseDots: boolean
   handFrame: HandTrackingFrame
+  poseFrame: PoseTrackingFrame
 }
 
-function drawTipDot(
+const POSE_POINT_STYLES: Array<{
+  key: keyof PoseBodyLandmarks
+  color: string
+  radius: number
+}> = [
+  { key: 'head', color: '#a855f7', radius: 9 },
+  { key: 'leftShoulder', color: '#10b981', radius: 7 },
+  { key: 'rightShoulder', color: '#10b981', radius: 7 },
+  { key: 'leftElbow', color: '#fbbf24', radius: 7 },
+  { key: 'rightElbow', color: '#fbbf24', radius: 7 },
+  { key: 'leftWrist', color: '#f43f5e', radius: 7 },
+  { key: 'rightWrist', color: '#f43f5e', radius: 7 },
+]
+
+const ARM_SEGMENTS: Array<[keyof PoseBodyLandmarks, keyof PoseBodyLandmarks]> = [
+  ['leftShoulder', 'leftElbow'],
+  ['leftElbow', 'leftWrist'],
+  ['rightShoulder', 'rightElbow'],
+  ['rightElbow', 'rightWrist'],
+]
+
+function drawDot(
   ctx: CanvasRenderingContext2D,
   point: Point2D,
   color: string,
@@ -43,11 +67,59 @@ function drawTipDot(
   ctx.stroke()
 }
 
+function drawPoseOverlay(
+  ctx: CanvasRenderingContext2D,
+  pose: PoseBodyLandmarks,
+  videoDimensions: Size2D,
+  stageSize: Size2D,
+) {
+  const mappedPoints: Partial<Record<keyof PoseBodyLandmarks, Point2D>> = {}
+
+  for (const style of POSE_POINT_STYLES) {
+    const rawPoint = pose[style.key]
+    if (!rawPoint) continue
+
+    const mapped = mapNormalizedPointToStage(rawPoint, videoDimensions, stageSize)
+    if (mapped) {
+      mappedPoints[style.key] = mapped
+    }
+  }
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)'
+  ctx.lineWidth = 3
+  for (const [fromKey, toKey] of ARM_SEGMENTS) {
+    const fromPoint = mappedPoints[fromKey]
+    const toPoint = mappedPoints[toKey]
+    if (!fromPoint || !toPoint) continue
+
+    ctx.beginPath()
+    ctx.moveTo(fromPoint.x, fromPoint.y)
+    ctx.lineTo(toPoint.x, toPoint.y)
+    ctx.stroke()
+  }
+
+  for (const style of POSE_POINT_STYLES) {
+    const point = mappedPoints[style.key]
+    if (point) {
+      drawDot(ctx, point, style.color, style.radius)
+    }
+  }
+}
+
 export function renderOverlayCanvas(
   canvas: HTMLCanvasElement,
   options: OverlayRenderOptions,
 ): void {
-  const { stageSize, videoDimensions, showCornerDots, showFingerDots, handFrame } = options
+  const {
+    stageSize,
+    videoDimensions,
+    showCornerDots,
+    showFingerDots,
+    showPoseDots,
+    handFrame,
+    poseFrame,
+  } = options
+
   const backing = getCanvasBackingSize(stageSize, window.devicePixelRatio)
   if (!backing) return
 
@@ -85,16 +157,20 @@ export function renderOverlayCanvas(
     }
   }
 
+  if (showPoseDots && poseFrame.pose) {
+    drawPoseOverlay(ctx, poseFrame.pose, videoDimensions, stageSize)
+  }
+
   if (showFingerDots && handFrame.hand) {
     const thumbPoint = mapNormalizedPointToStage(handFrame.hand.thumbTip, videoDimensions, stageSize)
     const indexPoint = mapNormalizedPointToStage(handFrame.hand.indexTip, videoDimensions, stageSize)
 
     if (thumbPoint) {
-      drawTipDot(ctx, thumbPoint, '#f97316', 8)
+      drawDot(ctx, thumbPoint, '#f97316', 8)
     }
 
     if (indexPoint) {
-      drawTipDot(ctx, indexPoint, '#06b6d4', 9)
+      drawDot(ctx, indexPoint, '#06b6d4', 9)
     }
   }
 }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   getNextMonotonicTimestamp,
+  POSE_INFERENCE_INTERVAL_MS,
   shouldProcessVideoFrame,
+  shouldRunAtInterval,
   VIDEO_HAVE_CURRENT_DATA,
 } from './frameLoop'
 
@@ -43,5 +45,16 @@ describe('getNextMonotonicTimestamp', () => {
   it('bumps by 1ms when nowMs is equal to or smaller than the last timestamp', () => {
     expect(getNextMonotonicTimestamp(100, 100)).toBe(101)
     expect(getNextMonotonicTimestamp(50, 100)).toBe(101)
+  })
+})
+
+describe('shouldRunAtInterval', () => {
+  it('runs immediately when no previous run occurred', () => {
+    expect(shouldRunAtInterval(100, -1, POSE_INFERENCE_INTERVAL_MS)).toBe(true)
+  })
+
+  it('skips until the cadence interval has elapsed', () => {
+    expect(shouldRunAtInterval(133, 100, POSE_INFERENCE_INTERVAL_MS)).toBe(false)
+    expect(shouldRunAtInterval(166, 100, POSE_INFERENCE_INTERVAL_MS)).toBe(true)
   })
 })

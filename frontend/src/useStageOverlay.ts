@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmarks'
 import { renderOverlayCanvas } from './overlayRenderer'
+import { EMPTY_POSE_TRACKING_FRAME, type PoseTrackingFrame } from './poseLandmarks'
 import type { Size2D } from './videoGeometry'
 
 export interface UseStageOverlayOptions {
   videoDimensions: Size2D | null
   showCornerDots: boolean
   showFingerDots: boolean
+  showPoseDots: boolean
+}
+
+export interface OverlayFrameInput {
+  handFrame: HandTrackingFrame
+  poseFrame: PoseTrackingFrame
 }
 
 export function useStageOverlay({
   videoDimensions,
   showCornerDots,
   showFingerDots,
+  showPoseDots,
 }: UseStageOverlayOptions) {
   const stageRef = useRef<HTMLDivElement>(null)
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null)
@@ -22,7 +30,9 @@ export function useStageOverlay({
   const videoDimensionsRef = useRef<Size2D | null>(null)
   const showCornerDotsRef = useRef(showCornerDots)
   const showFingerDotsRef = useRef(showFingerDots)
+  const showPoseDotsRef = useRef(showPoseDots)
   const latestHandFrameRef = useRef<HandTrackingFrame>(EMPTY_HAND_TRACKING_FRAME)
+  const latestPoseFrameRef = useRef<PoseTrackingFrame>(EMPTY_POSE_TRACKING_FRAME)
 
   useEffect(() => {
     const stage = stageRef.current
@@ -52,6 +62,7 @@ export function useStageOverlay({
     videoDimensionsRef.current = videoDimensions
     showCornerDotsRef.current = showCornerDots
     showFingerDotsRef.current = showFingerDots
+    showPoseDotsRef.current = showPoseDots
 
     const canvas = overlayCanvasRef.current
     if (!canvas) return
@@ -61,12 +72,15 @@ export function useStageOverlay({
       videoDimensions,
       showCornerDots,
       showFingerDots,
+      showPoseDots,
       handFrame: latestHandFrameRef.current,
+      poseFrame: latestPoseFrameRef.current,
     })
-  }, [stageSize, videoDimensions, showCornerDots, showFingerDots])
+  }, [stageSize, videoDimensions, showCornerDots, showFingerDots, showPoseDots])
 
-  const drawFrame = useCallback((frame: HandTrackingFrame) => {
-    latestHandFrameRef.current = frame
+  const drawFrame = useCallback(({ handFrame, poseFrame }: OverlayFrameInput) => {
+    latestHandFrameRef.current = handFrame
+    latestPoseFrameRef.current = poseFrame
 
     const canvas = overlayCanvasRef.current
     if (!canvas) return
@@ -76,7 +90,9 @@ export function useStageOverlay({
       videoDimensions: videoDimensionsRef.current,
       showCornerDots: showCornerDotsRef.current,
       showFingerDots: showFingerDotsRef.current,
-      handFrame: frame,
+      showPoseDots: showPoseDotsRef.current,
+      handFrame,
+      poseFrame,
     })
   }, [])
 

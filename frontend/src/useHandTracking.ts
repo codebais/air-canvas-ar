@@ -17,7 +17,8 @@ export interface UseHandTrackingOptions {
   videoRef: RefObject<HTMLVideoElement | null>
   isCameraLive: boolean
   handIndex?: number
-  onFrame?: (frame: HandTrackingFrame) => void
+  onFrame?: (frame: HandTrackingFrame, video: HTMLVideoElement, nowMs: number) => void
+  onReset?: () => void
 }
 
 function formatHandSummary(frame: HandTrackingFrame): string {
@@ -37,6 +38,7 @@ export function useHandTracking({
   isCameraLive,
   handIndex = DEFAULT_HAND_INDEX,
   onFrame,
+  onReset,
 }: UseHandTrackingOptions) {
   const {
     modelRef: handLandmarkerRef,
@@ -54,10 +56,12 @@ export function useHandTracking({
   const rafIdRef = useRef<number | null>(null)
   const trackingStatsRef = useRef<HTMLParagraphElement>(null)
   const onFrameRef = useRef(onFrame)
+  const onResetRef = useRef(onReset)
 
   useEffect(() => {
     onFrameRef.current = onFrame
-  }, [onFrame])
+    onResetRef.current = onReset
+  }, [onFrame, onReset])
 
   const isModelReady = modelState.status === 'ready'
 
@@ -80,6 +84,7 @@ export function useHandTracking({
       const landmarker = handLandmarkerRef.current
 
       if (video && landmarker) {
+        const nowMs = performance.now()
         if (
           shouldProcessVideoFrame({
             readyState: video.readyState,
@@ -91,7 +96,7 @@ export function useHandTracking({
         ) {
           lastVideoTimeRef.current = video.currentTime
           const timestampMs = getNextMonotonicTimestamp(
-            performance.now(),
+            nowMs,
             lastInferenceTimestampRef.current,
           )
           lastInferenceTimestampRef.current = timestampMs
@@ -101,7 +106,7 @@ export function useHandTracking({
             const frame = extractHandTrackingFrame(result, handIndex)
             latestFrameRef.current = frame
             processedCount += 1
-            onFrameRef.current?.(frame)
+            onFrameRef.current?.(frame, video, nowMs)
           } catch (error) {
             console.error('Hand inference error:', error)
           }
@@ -109,7 +114,6 @@ export function useHandTracking({
           skippedCount += 1
         }
 
-        const nowMs = performance.now()
         if (statsElement && nowMs - lastStatsUpdateMs >= 250) {
           lastStatsUpdateMs = nowMs
           const handSummary = formatHandSummary(latestFrameRef.current)
@@ -133,7 +137,7 @@ export function useHandTracking({
       }
       latestFrameRef.current = EMPTY_HAND_TRACKING_FRAME
       lastVideoTimeRef.current = -1
-      onFrameRef.current?.(EMPTY_HAND_TRACKING_FRAME)
+      onResetRef.current?.()
       if (statsElement) {
         statsElement.textContent = 'Frames: idle'
       }
