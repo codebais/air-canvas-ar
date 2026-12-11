@@ -1,11 +1,18 @@
-import { FilesetResolver, HandLandmarker, type HandLandmarkerResult, } from '@mediapipe/tasks-vision'
+import {
+  HandLandmarker,
+  type HandLandmarkerResult,
+} from '@mediapipe/tasks-vision'
+import {
+  createSharedModelLoader,
+  getSharedVisionFileset,
+  MEDIAPIPE_VISION_VERSION,
+  MEDIAPIPE_WASM_PATH,
+} from './visionModelLoader'
 
+export { MEDIAPIPE_VISION_VERSION }
 export type { HandLandmarker, HandLandmarkerResult }
 
-export const MEDIAPIPE_VISION_VERSION = '1.3.0'
-
-export const HAND_LANDMARKER_WASM_PATH =
-  `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VISION_VERSION}/wasm`
+export const HAND_LANDMARKER_WASM_PATH = MEDIAPIPE_WASM_PATH
 
 export const HAND_LANDMARKER_MODEL_PATH =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'
@@ -23,7 +30,7 @@ export async function createHandLandmarker(
   const modelAssetPath = config.modelAssetPath ?? HAND_LANDMARKER_MODEL_PATH
   const numHands = config.numHands ?? 1
 
-  const vision = await FilesetResolver.forVisionTasks(wasmPath)
+  const vision = await getSharedVisionFileset(wasmPath)
 
   return HandLandmarker.createFromOptions(vision, {
     baseOptions: {
@@ -41,61 +48,11 @@ export function closeHandLandmarker(landmarker: HandLandmarker | null): void {
   }
 }
 
-let sharedLandmarkerPromise: Promise<HandLandmarker> | null = null
-let disposeTimerId: ReturnType<typeof setTimeout> | null = null
+const handLoader = createSharedModelLoader<HandLandmarker, HandLandmarkerConfig>(
+  createHandLandmarker,
+)
 
-export function getSharedHandLandmarker(
-  config: HandLandmarkerConfig = {},
-): Promise<HandLandmarker> {
-  if (!sharedLandmarkerPromise) {
-    sharedLandmarkerPromise = createHandLandmarker(config).catch((error) => {
-      sharedLandmarkerPromise = null
-      throw error
-    })
-  }
-
-  return sharedLandmarkerPromise
-}
-
-export async function disposeSharedHandLandmarker(): Promise<void> {
-  if (disposeTimerId !== null) {
-    clearTimeout(disposeTimerId)
-    disposeTimerId = null
-  }
-
-  const currentPromise = sharedLandmarkerPromise
-  sharedLandmarkerPromise = null
-
-  if (!currentPromise) {
-    return
-  }
-
-  try {
-    const landmarker = await currentPromise
-    closeHandLandmarker(landmarker)
-  } catch {
-    // Ignore errors from an already-failed load during cleanup.
-  }
-}
-
-export function acquireSharedHandLandmarker(
-  config: HandLandmarkerConfig = {},
-): Promise<HandLandmarker> {
-  if (disposeTimerId !== null) {
-    clearTimeout(disposeTimerId)
-    disposeTimerId = null
-  }
-
-  return getSharedHandLandmarker(config)
-}
-
-export function releaseSharedHandLandmarker(): void {
-  if (disposeTimerId !== null) {
-    return
-  }
-
-  disposeTimerId = setTimeout(() => {
-    disposeTimerId = null
-    void disposeSharedHandLandmarker()
-  }, 0)
-}
+export const getSharedHandLandmarker = handLoader.getShared
+export const acquireSharedHandLandmarker = handLoader.acquireShared
+export const releaseSharedHandLandmarker = handLoader.releaseShared
+export const disposeSharedHandLandmarker = handLoader.disposeShared

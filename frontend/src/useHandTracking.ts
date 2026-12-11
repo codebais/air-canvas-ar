@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, type RefObject } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 import { getNextMonotonicTimestamp, shouldProcessVideoFrame } from './frameLoop'
 import {
   DEFAULT_HAND_INDEX,
@@ -7,15 +7,11 @@ import {
   type HandTrackingFrame,
 } from './handLandmarks'
 import {
-  getHandModelErrorMessage,
-  handModelReducer,
-  initialHandModelState,
-} from './handModelState'
-import {
   acquireSharedHandLandmarker,
   releaseSharedHandLandmarker,
   type HandLandmarker,
 } from './handTracker'
+import { useVisionModel } from './useVisionModel'
 
 export interface UseHandTrackingOptions {
   videoRef: RefObject<HTMLVideoElement | null>
@@ -42,67 +38,26 @@ export function useHandTracking({
   handIndex = DEFAULT_HAND_INDEX,
   onFrame,
 }: UseHandTrackingOptions) {
-  const handLandmarkerRef = useRef<HandLandmarker | null>(null)
+  const {
+    modelRef: handLandmarkerRef,
+    modelState,
+    retryModel: retryHandModel,
+  } = useVisionModel<HandLandmarker>({
+    modelLabel: 'hand-tracking',
+    acquireModel: acquireSharedHandLandmarker,
+    releaseModel: releaseSharedHandLandmarker,
+  })
+
   const latestFrameRef = useRef<HandTrackingFrame>(EMPTY_HAND_TRACKING_FRAME)
   const lastVideoTimeRef = useRef(-1)
   const lastInferenceTimestampRef = useRef(-1)
   const rafIdRef = useRef<number | null>(null)
   const trackingStatsRef = useRef<HTMLParagraphElement>(null)
-  const isMountedRef = useRef(false)
   const onFrameRef = useRef(onFrame)
-
-  const [modelState, dispatchModel] = useReducer(handModelReducer, initialHandModelState)
 
   useEffect(() => {
     onFrameRef.current = onFrame
   }, [onFrame])
-
-  const loadHandModel = useCallback(async (isStillActive: () => boolean) => {
-    if (handLandmarkerRef.current) return
-
-    dispatchModel({ type: 'LOAD_START' })
-
-    try {
-      const landmarker = await acquireSharedHandLandmarker()
-      if (!isStillActive()) return
-
-      handLandmarkerRef.current = landmarker
-      dispatchModel({ type: 'LOAD_SUCCESS' })
-    } catch (error) {
-      if (!isStillActive()) return
-
-      const message = getHandModelErrorMessage(error)
-      console.error('Hand model error:', message, error)
-      dispatchModel({
-        type: 'LOAD_FAILED',
-        message,
-      })
-    }
-  }, [])
-
-  const retryHandModel = () => {
-    void loadHandModel(() => isMountedRef.current)
-  }
-
-  useEffect(() => {
-    isMountedRef.current = true
-    let isEffectActive = true
-
-    const startInitialLoad = async () => {
-      await Promise.resolve()
-      if (!isEffectActive) return
-      await loadHandModel(() => isEffectActive && isMountedRef.current)
-    }
-
-    void startInitialLoad()
-
-    return () => {
-      isMountedRef.current = false
-      isEffectActive = false
-      handLandmarkerRef.current = null
-      releaseSharedHandLandmarker()
-    }
-  }, [loadHandModel])
 
   const isModelReady = modelState.status === 'ready'
 
@@ -183,7 +138,7 @@ export function useHandTracking({
         statsElement.textContent = 'Frames: idle'
       }
     }
-  }, [videoRef, isCameraLive, isModelReady, handIndex])
+  }, [videoRef, handLandmarkerRef, isCameraLive, isModelReady, handIndex])
 
   return {
     modelState,

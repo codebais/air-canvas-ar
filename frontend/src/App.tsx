@@ -2,6 +2,7 @@ import './App.css'
 import { useState } from 'react'
 import { useCameraStream } from './useCameraStream'
 import { useHandTracking } from './useHandTracking'
+import { usePoseTracking } from './usePoseTracking'
 import { useStageOverlay } from './useStageOverlay'
 
 function App() {
@@ -29,6 +30,8 @@ function App() {
     isCameraLive: cameraState.status === 'live',
     onFrame: drawFrame,
   })
+
+  const { poseModelState, retryPoseModel } = usePoseTracking()
 
   const isError = cameraState.status === 'error'
   const isRequestingOrLive =
@@ -93,6 +96,10 @@ function App() {
             Hand Model: {modelState.status}
           </p>
 
+          <p className="model-status" role="status" aria-live="polite">
+            Body Model: {poseModelState.status}
+          </p>
+
           <p className="tracking-stats" ref={trackingStatsRef}>
             Frames: idle
           </p>
@@ -106,6 +113,19 @@ function App() {
                 onClick={retryHandModel}
               >
                 retry model
+              </button>
+            </div>
+          )}
+
+          {poseModelState.errorMessage && (
+            <div className="camera-error" role="alert">
+              <p>{poseModelState.errorMessage}</p>
+              <button
+                type="button"
+                className="retry-model-button"
+                onClick={retryPoseModel}
+              >
+                retry body model
               </button>
             </div>
           )}

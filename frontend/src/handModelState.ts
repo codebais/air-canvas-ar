@@ -27,7 +27,10 @@ function getRawErrorMessage(error: unknown): string {
   return ''
 }
 
-export function getHandModelErrorMessage(error: unknown): string {
+export function getHandModelErrorMessage(
+  error: unknown,
+  modelLabel = 'hand-tracking',
+): string {
   const raw = getRawErrorMessage(error).toLowerCase()
 
   if (
@@ -39,7 +42,7 @@ export function getHandModelErrorMessage(error: unknown): string {
     raw.includes('networkerror') ||
     raw.includes('load failed')
   ) {
-    return 'Could not load the hand-tracking model or WASM files. Check the asset paths and internet connection, then retry.'
+    return `Could not load the ${modelLabel} model or WASM files. Check the asset paths and internet connection, then retry.`
   }
 
   if (raw.includes('wasm') || raw.includes('webassembly')) {
@@ -47,10 +50,10 @@ export function getHandModelErrorMessage(error: unknown): string {
   }
 
   if (raw.includes('webgl') || raw.includes('gpu') || raw.includes('delegate')) {
-    return 'Could not start graphics acceleration for hand tracking. Reload the page or check browser WebGL support.'
+    return `Could not start graphics acceleration for ${modelLabel}. Reload the page or check browser WebGL support.`
   }
 
-  return 'Could not initialize the hand-tracking model. Check your network and model asset paths, then retry.'
+  return `Could not initialize the ${modelLabel} model. Check your network and model asset paths, then retry.`
 }
 
 export function handModelReducer(
