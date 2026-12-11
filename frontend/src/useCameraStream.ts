@@ -7,6 +7,7 @@ import {
   hasGetUserMedia,
   initialCameraState,
 } from './cameraState'
+import { getErrorDetails, logger } from './logger'
 import type { Size2D } from './videoGeometry'
 
 function stopStreamTracks(stream: MediaStream) {
@@ -57,6 +58,7 @@ export function useCameraStream() {
 
       clearActiveStream()
       setVideoDimensions(null)
+      logger.warn('camera.track.ended', { reason: 'device_ended' })
       dispatch({ type: 'TRACK_ENDED' })
     }
 
@@ -76,9 +78,11 @@ export function useCameraStream() {
 
     dispatch({ type: actionType })
     setVideoDimensions(null)
+    logger.info('camera.request.start', { action: actionType })
 
     const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined
     if (!hasGetUserMedia(mediaDevices)) {
+      logger.error('camera.api.unavailable', { userMessage: CAMERA_UNAVAILABLE_MESSAGE })
       dispatch({
         type: 'REQUEST_FAILED',
         message: CAMERA_UNAVAILABLE_MESSAGE,
@@ -96,6 +100,7 @@ export function useCameraStream() {
       })
 
       if (isRequestStale(currentRequestId)) {
+        logger.warn('camera.request.stale', { requestId: currentRequestId })
         stopStreamTracks(stream)
         return
       }
@@ -103,6 +108,7 @@ export function useCameraStream() {
       const tracks = stream.getTracks()
       if (tracks.length === 0 || tracks.some((track) => track.readyState === 'ended')) {
         stopStreamTracks(stream)
+        logger.error('camera.track.invalid', { trackCount: tracks.length })
         dispatch({
           type: 'REQUEST_FAILED',
           message: CAMERA_ENDED_MESSAGE,
@@ -112,6 +118,7 @@ export function useCameraStream() {
 
       if (!videoRef.current) {
         stopStreamTracks(stream)
+        logger.warn('camera.video.missing', { requestId: currentRequestId })
         dispatch({ type: 'STOP' })
         return
       }
@@ -120,6 +127,7 @@ export function useCameraStream() {
       streamRef.current = stream
       cleanupTrackListenersRef.current = attachTrackEndedListeners(stream)
       videoRef.current.srcObject = stream
+      logger.info('camera.stream.live', { trackCount: tracks.length })
       dispatch({ type: 'STREAM_READY' })
     } catch (error) {
       if (isRequestStale(currentRequestId)) {
@@ -127,7 +135,12 @@ export function useCameraStream() {
       }
 
       const message = getCameraErrorMessage(error)
-      console.error('Camera error:', message, error)
+      const details = getErrorDetails(error)
+      logger.error('camera.request.failed', {
+        errorName: details.errorName,
+        errorMessage: details.errorMessage,
+        userMessage: message,
+      })
       dispatch({
         type: 'REQUEST_FAILED',
         message,
@@ -152,6 +165,7 @@ export function useCameraStream() {
     cameraRequestRef.current = false
     clearActiveStream()
     setVideoDimensions(null)
+    logger.info('camera.stream.stop', { reason: 'user_stop' })
     dispatch({ type: 'STOP' })
   }
 
@@ -160,6 +174,11 @@ export function useCameraStream() {
     if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) {
       return
     }
+
+    logger.info('camera.metadata.loaded', {
+      width: video.videoWidth,
+      height: video.videoHeight,
+    })
 
     setVideoDimensions({
       width: video.videoWidth,

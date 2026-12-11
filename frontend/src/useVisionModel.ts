@@ -4,6 +4,7 @@ import {
   handModelReducer,
   initialHandModelState,
 } from './handModelState'
+import { getErrorDetails, logger } from './logger'
 
 export interface UseVisionModelOptions<TModel> {
   modelLabel: string
@@ -25,18 +26,33 @@ export function useVisionModel<TModel>({
       if (modelRef.current) return
 
       dispatchModel({ type: 'LOAD_START' })
+      const loadStartMs = performance.now()
+      logger.info('model.load.start', { model: modelLabel })
 
       try {
         const model = await acquireModel()
         if (!isStillActive()) return
 
         modelRef.current = model
+        const durationMs = Math.round(performance.now() - loadStartMs)
+        logger.info('model.load.ready', {
+          model: modelLabel,
+          durationMs,
+        })
         dispatchModel({ type: 'LOAD_SUCCESS' })
       } catch (error) {
         if (!isStillActive()) return
 
+        const durationMs = Math.round(performance.now() - loadStartMs)
         const message = getHandModelErrorMessage(error, modelLabel)
-        console.error(`${modelLabel} model error:`, message, error)
+        const details = getErrorDetails(error)
+        logger.error('model.load.failed', {
+          model: modelLabel,
+          durationMs,
+          errorName: details.errorName,
+          errorMessage: details.errorMessage,
+          userMessage: message,
+        })
         dispatchModel({
           type: 'LOAD_FAILED',
           message,
@@ -47,8 +63,9 @@ export function useVisionModel<TModel>({
   )
 
   const retryModel = useCallback(() => {
+    logger.info('model.load.retry', { model: modelLabel })
     void loadModel(() => isMountedRef.current)
-  }, [loadModel])
+  }, [loadModel, modelLabel])
 
   useEffect(() => {
     isMountedRef.current = true
