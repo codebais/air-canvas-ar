@@ -48,13 +48,19 @@ body {
   margin: 0;
 }
 
-.camera-controls {
+.camera-controls,
+.artwork-controls {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.camera-controls button {
+.artwork-controls {
+  margin-top: 12px;
+}
+
+.camera-controls button,
+.artwork-controls button {
   padding: 8px 12px;
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -63,12 +69,14 @@ body {
   cursor: pointer;
 }
 
-.camera-controls button:disabled {
+.camera-controls button:disabled,
+.artwork-controls button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
 
-.camera-controls button:focus-visible {
+.camera-controls button:focus-visible,
+.artwork-controls button:focus-visible {
   outline: 2px solid var(--color-text);
   outline-offset: 2px;
 }
@@ -118,6 +126,7 @@ body {
   transform: scaleX(-1);
 }
 
+.camera-artwork,
 .camera-overlay {
   position: absolute;
   inset: 0;

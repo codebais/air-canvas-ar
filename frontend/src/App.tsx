@@ -2,6 +2,7 @@ import './App.css'
 import { useCallback, useState } from 'react'
 import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmarks'
 import { EMPTY_POSE_TRACKING_FRAME } from './poseLandmarks'
+import { SYNTHETIC_TEST_STROKES, type StrokePath } from './strokeRenderer'
 import { useCameraStream } from './useCameraStream'
 import { useHandTracking } from './useHandTracking'
 import { usePoseTracking } from './usePoseTracking'
@@ -11,6 +12,9 @@ function App() {
   const [showCornerDots, setShowCornerDots] = useState(true)
   const [showFingerDots, setShowFingerDots] = useState(true)
   const [showPoseDots, setShowPoseDots] = useState(true)
+  const [artworkStrokes, setArtworkStrokes] = useState<readonly StrokePath[]>(
+    SYNTHETIC_TEST_STROKES,
+  )
 
   const {
     videoRef,
@@ -22,11 +26,12 @@ function App() {
     handleLoadedMetadata,
   } = useCameraStream()
 
-  const { stageRef, overlayCanvasRef, drawFrame } = useStageOverlay({
+  const { stageRef, artworkCanvasRef, overlayCanvasRef, drawFrame } = useStageOverlay({
     videoDimensions,
     showCornerDots,
     showFingerDots,
     showPoseDots,
+    artworkStrokes,
   })
 
   const { poseModelState, retryPoseModel, processPoseFrame, clearPoseFrame } =
@@ -55,6 +60,14 @@ function App() {
     onFrame: handleTrackingFrame,
     onReset: handleTrackingReset,
   })
+
+  const handleDrawTestPath = () => {
+    setArtworkStrokes(SYNTHETIC_TEST_STROKES)
+  }
+
+  const handleClearArtwork = () => {
+    setArtworkStrokes([])
+  }
 
   const isError = cameraState.status === 'error'
   const isRequestingOrLive =
@@ -87,6 +100,23 @@ function App() {
               disabled={!isRequestingOrLive}
             >
               stop camera
+            </button>
+          </div>
+
+          <div className="artwork-controls">
+            <button
+              type="button"
+              onClick={handleDrawTestPath}
+              disabled={artworkStrokes.length > 0}
+            >
+              draw test path
+            </button>
+            <button
+              type="button"
+              onClick={handleClearArtwork}
+              disabled={artworkStrokes.length === 0}
+            >
+              clear artwork
             </button>
           </div>
 
@@ -179,6 +209,11 @@ function App() {
               autoPlay
               playsInline
               muted
+            />
+            <canvas
+              ref={artworkCanvasRef}
+              className="camera-artwork"
+              aria-hidden="true"
             />
             <canvas
               ref={overlayCanvasRef}

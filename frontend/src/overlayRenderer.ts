@@ -1,7 +1,7 @@
+import { prepareCanvas2D } from './canvas2d'
 import type { HandTrackingFrame } from './handLandmarks'
 import { type PoseBodyLandmarks, type PoseTrackingFrame } from './poseLandmarks'
 import {
-  getCanvasBackingSize,
   getContainedVideoRect,
   mapNormalizedPointToStage,
   type Point2D,
@@ -120,19 +120,8 @@ export function renderOverlayCanvas(
     poseFrame,
   } = options
 
-  const backing = getCanvasBackingSize(stageSize, window.devicePixelRatio)
-  if (!backing) return
-
-  if (canvas.width !== backing.width || canvas.height !== backing.height) {
-    canvas.width = backing.width
-    canvas.height = backing.height
-  }
-
-  const ctx = canvas.getContext('2d')
+  const ctx = prepareCanvas2D(canvas, stageSize)
   if (!ctx) return
-
-  ctx.setTransform(backing.dpr, 0, 0, backing.dpr, 0, 0)
-  ctx.clearRect(0, 0, stageSize.width, stageSize.height)
 
   if (!videoDimensions) {
     return

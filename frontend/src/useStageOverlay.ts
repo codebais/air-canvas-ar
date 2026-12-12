@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmarks'
 import { renderOverlayCanvas } from './overlayRenderer'
 import { EMPTY_POSE_TRACKING_FRAME, type PoseTrackingFrame } from './poseLandmarks'
+import { renderArtworkCanvas, type StrokePath } from './strokeRenderer'
 import type { Size2D } from './videoGeometry'
 
 export interface UseStageOverlayOptions {
@@ -9,6 +10,7 @@ export interface UseStageOverlayOptions {
   showCornerDots: boolean
   showFingerDots: boolean
   showPoseDots: boolean
+  artworkStrokes: readonly StrokePath[]
 }
 
 export interface OverlayFrameInput {
@@ -21,8 +23,10 @@ export function useStageOverlay({
   showCornerDots,
   showFingerDots,
   showPoseDots,
+  artworkStrokes,
 }: UseStageOverlayOptions) {
   const stageRef = useRef<HTMLDivElement>(null)
+  const artworkCanvasRef = useRef<HTMLCanvasElement>(null)
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null)
   const [stageSize, setStageSize] = useState<Size2D>({ width: 0, height: 0 })
 
@@ -78,6 +82,13 @@ export function useStageOverlay({
     })
   }, [stageSize, videoDimensions, showCornerDots, showFingerDots, showPoseDots])
 
+  useEffect(() => {
+    const artworkCanvas = artworkCanvasRef.current
+    if (!artworkCanvas) return
+
+    renderArtworkCanvas(artworkCanvas, stageSize, artworkStrokes)
+  }, [stageSize, artworkStrokes])
+
   const drawFrame = useCallback(({ handFrame, poseFrame }: OverlayFrameInput) => {
     latestHandFrameRef.current = handFrame
     latestPoseFrameRef.current = poseFrame
@@ -98,6 +109,7 @@ export function useStageOverlay({
 
   return {
     stageRef,
+    artworkCanvasRef,
     overlayCanvasRef,
     drawFrame,
   }
