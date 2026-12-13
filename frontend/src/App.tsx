@@ -1,20 +1,35 @@
 import './App.css'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmarks'
 import { EMPTY_POSE_TRACKING_FRAME } from './poseLandmarks'
-import { SYNTHETIC_TEST_STROKES, type StrokePath } from './strokeRenderer'
+import { type StrokePath } from './strokeRenderer'
 import { useCameraStream } from './useCameraStream'
 import { useHandTracking } from './useHandTracking'
 import { usePoseTracking } from './usePoseTracking'
 import { useStageOverlay } from './useStageOverlay'
+import { useStrokeDrawing } from './useStrokeDrawing'
 
 function App() {
   const [showCornerDots, setShowCornerDots] = useState(true)
   const [showFingerDots, setShowFingerDots] = useState(true)
   const [showPoseDots, setShowPoseDots] = useState(true)
-  const [artworkStrokes, setArtworkStrokes] = useState<readonly StrokePath[]>(
-    SYNTHETIC_TEST_STROKES,
-  )
+  const drawActiveStrokeRef = useRef<((stroke: StrokePath | null) => void) | null>(null)
+
+  const handleActiveStrokeChange = useCallback((activeStroke: StrokePath | null) => {
+    drawActiveStrokeRef.current?.(activeStroke)
+  }, [])
+
+  const {
+    completedStrokes,
+    isStrokeActive,
+    beginStroke,
+    appendSyntheticPoint,
+    finalizeStroke,
+    loadTestPath,
+    clearArtwork,
+  } = useStrokeDrawing({
+    onActiveStrokeChange: handleActiveStrokeChange,
+  })
 
   const {
     videoRef,
@@ -26,13 +41,18 @@ function App() {
     handleLoadedMetadata,
   } = useCameraStream()
 
-  const { stageRef, artworkCanvasRef, overlayCanvasRef, drawFrame } = useStageOverlay({
-    videoDimensions,
-    showCornerDots,
-    showFingerDots,
-    showPoseDots,
-    artworkStrokes,
-  })
+  const { stageRef, artworkCanvasRef, overlayCanvasRef, drawFrame, drawActiveStroke } =
+    useStageOverlay({
+      videoDimensions,
+      showCornerDots,
+      showFingerDots,
+      showPoseDots,
+      artworkStrokes: completedStrokes,
+    })
+
+  useEffect(() => {
+    drawActiveStrokeRef.current = drawActiveStroke
+  }, [drawActiveStroke])
 
   const { poseModelState, retryPoseModel, processPoseFrame, clearPoseFrame } =
     usePoseTracking()
@@ -60,14 +80,6 @@ function App() {
     onFrame: handleTrackingFrame,
     onReset: handleTrackingReset,
   })
-
-  const handleDrawTestPath = () => {
-    setArtworkStrokes(SYNTHETIC_TEST_STROKES)
-  }
-
-  const handleClearArtwork = () => {
-    setArtworkStrokes([])
-  }
 
   const isError = cameraState.status === 'error'
   const isRequestingOrLive =
@@ -106,19 +118,44 @@ function App() {
           <div className="artwork-controls">
             <button
               type="button"
-              onClick={handleDrawTestPath}
-              disabled={artworkStrokes.length > 0}
+              onClick={() => beginStroke()}
+              disabled={isStrokeActive}
+            >
+              start stroke
+            </button>
+            <button
+              type="button"
+              onClick={appendSyntheticPoint}
+              disabled={!isStrokeActive}
+            >
+              append point
+            </button>
+            <button
+              type="button"
+              onClick={finalizeStroke}
+              disabled={!isStrokeActive}
+            >
+              finalize stroke
+            </button>
+            <button
+              type="button"
+              onClick={loadTestPath}
             >
               draw test path
             </button>
             <button
               type="button"
-              onClick={handleClearArtwork}
-              disabled={artworkStrokes.length === 0}
+              onClick={clearArtwork}
+              disabled={completedStrokes.length === 0 && !isStrokeActive}
             >
               clear artwork
             </button>
           </div>
+
+          <p className="video-meta">
+            Completed strokes: {completedStrokes.length}
+            {isStrokeActive ? ' (drawing...)' : ''}
+          </p>
 
           <p className="video-meta">
             Video Size:{' '}

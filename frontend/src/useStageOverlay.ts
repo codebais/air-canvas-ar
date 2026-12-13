@@ -35,6 +35,8 @@ export function useStageOverlay({
   const showCornerDotsRef = useRef(showCornerDots)
   const showFingerDotsRef = useRef(showFingerDots)
   const showPoseDotsRef = useRef(showPoseDots)
+  const artworkStrokesRef = useRef<readonly StrokePath[]>(artworkStrokes)
+  const activeStrokeRef = useRef<StrokePath | null>(null)
   const latestHandFrameRef = useRef<HandTrackingFrame>(EMPTY_HAND_TRACKING_FRAME)
   const latestPoseFrameRef = useRef<PoseTrackingFrame>(EMPTY_POSE_TRACKING_FRAME)
 
@@ -83,11 +85,28 @@ export function useStageOverlay({
   }, [stageSize, videoDimensions, showCornerDots, showFingerDots, showPoseDots])
 
   useEffect(() => {
+    artworkStrokesRef.current = artworkStrokes
+
     const artworkCanvas = artworkCanvasRef.current
     if (!artworkCanvas) return
 
-    renderArtworkCanvas(artworkCanvas, stageSize, artworkStrokes)
+    const strokesToRender = activeStrokeRef.current
+      ? [...artworkStrokes, activeStrokeRef.current]
+      : artworkStrokes
+    renderArtworkCanvas(artworkCanvas, stageSize, strokesToRender)
   }, [stageSize, artworkStrokes])
+
+  const drawActiveStroke = useCallback((activeStroke: StrokePath | null) => {
+    activeStrokeRef.current = activeStroke
+
+    const artworkCanvas = artworkCanvasRef.current
+    if (!artworkCanvas) return
+
+    const strokesToRender = activeStroke
+      ? [...artworkStrokesRef.current, activeStroke]
+      : artworkStrokesRef.current
+    renderArtworkCanvas(artworkCanvas, stageSizeRef.current, strokesToRender)
+  }, [])
 
   const drawFrame = useCallback(({ handFrame, poseFrame }: OverlayFrameInput) => {
     latestHandFrameRef.current = handFrame
@@ -112,5 +131,6 @@ export function useStageOverlay({
     artworkCanvasRef,
     overlayCanvasRef,
     drawFrame,
+    drawActiveStroke,
   }
 }
