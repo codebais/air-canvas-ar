@@ -39,17 +39,32 @@ export function createPinchDrawingController(thresholds: PinchThresholds = {}) {
       return next
     }
 
-    if (next.event === 'release') {
+    // Tracking-loss rule: finalize any active stroke up to the last valid point
+    // so reappearing elsewhere never joins across the gap.
+    if (next.event === 'release' || next.event === 'lost') {
       actions.finalizeStroke()
     }
 
     return next
   }
 
+  const interrupt = (actions: StrokeDrawActions): void => {
+    if (phase === 'pinching') {
+      actions.finalizeStroke()
+    }
+    phase = 'open'
+  }
+
+  const reset = (): void => {
+    phase = 'open'
+  }
+
   const getPhase = (): PinchPhase => phase
 
   return {
     step,
+    interrupt,
+    reset,
     getPhase,
   }
 }

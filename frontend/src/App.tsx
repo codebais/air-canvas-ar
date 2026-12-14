@@ -101,12 +101,38 @@ function App() {
   )
 
   const handleTrackingReset = useCallback(() => {
+    pinchControllerRef.current.interrupt({
+      beginStroke,
+      appendPoint,
+      finalizeStroke,
+    })
     clearPoseFrame()
     drawFrame({
       handFrame: EMPTY_HAND_TRACKING_FRAME,
       poseFrame: EMPTY_POSE_TRACKING_FRAME,
     })
-  }, [clearPoseFrame, drawFrame])
+  }, [beginStroke, appendPoint, finalizeStroke, clearPoseFrame, drawFrame])
+
+  const handleDrawTestPath = () => {
+    pinchControllerRef.current.reset()
+    loadTestPath()
+  }
+
+  const handleClearArtwork = () => {
+    pinchControllerRef.current.reset()
+    clearArtwork()
+  }
+
+  const handleTogglePinchDrawing = (enabled: boolean) => {
+    setIsPinchDrawingEnabled(enabled)
+    if (!enabled) {
+      pinchControllerRef.current.interrupt({
+        beginStroke,
+        appendPoint,
+        finalizeStroke,
+      })
+    }
+  }
 
   const { modelState, retryHandModel, trackingStatsRef } = useHandTracking({
     videoRef,
@@ -173,13 +199,13 @@ function App() {
             </button>
             <button
               type="button"
-              onClick={loadTestPath}
+              onClick={handleDrawTestPath}
             >
               draw test path
             </button>
             <button
               type="button"
-              onClick={clearArtwork}
+              onClick={handleClearArtwork}
               disabled={completedStrokes.length === 0 && !isStrokeActive}
             >
               clear artwork
@@ -202,7 +228,7 @@ function App() {
             <input
               type="checkbox"
               checked={isPinchDrawingEnabled}
-              onChange={(event) => setIsPinchDrawingEnabled(event.target.checked)}
+              onChange={(event) => handleTogglePinchDrawing(event.target.checked)}
             />
             Enable pinch drawing
           </label>
