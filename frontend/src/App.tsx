@@ -1,6 +1,7 @@
 import './App.css'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmarks'
+import { createPinchDrawingController } from './pinchDrawingController'
 import { EMPTY_POSE_TRACKING_FRAME } from './poseLandmarks'
 import { type StrokePath } from './strokeRenderer'
 import { useCameraStream } from './useCameraStream'
@@ -13,7 +14,14 @@ function App() {
   const [showCornerDots, setShowCornerDots] = useState(true)
   const [showFingerDots, setShowFingerDots] = useState(true)
   const [showPoseDots, setShowPoseDots] = useState(true)
+  const [isPinchDrawingEnabled, setIsPinchDrawingEnabled] = useState(true)
   const drawActiveStrokeRef = useRef<((stroke: StrokePath | null) => void) | null>(null)
+  const pinchControllerRef = useRef(createPinchDrawingController())
+  const isPinchDrawingEnabledRef = useRef(isPinchDrawingEnabled)
+
+  useEffect(() => {
+    isPinchDrawingEnabledRef.current = isPinchDrawingEnabled
+  }, [isPinchDrawingEnabled])
 
   const handleActiveStrokeChange = useCallback((activeStroke: StrokePath | null) => {
     drawActiveStrokeRef.current?.(activeStroke)
@@ -23,6 +31,7 @@ function App() {
     completedStrokes,
     isStrokeActive,
     beginStroke,
+    appendPoint,
     appendSyntheticPoint,
     finalizeStroke,
     loadTestPath,
@@ -41,14 +50,20 @@ function App() {
     handleLoadedMetadata,
   } = useCameraStream()
 
-  const { stageRef, artworkCanvasRef, overlayCanvasRef, drawFrame, drawActiveStroke } =
-    useStageOverlay({
-      videoDimensions,
-      showCornerDots,
-      showFingerDots,
-      showPoseDots,
-      artworkStrokes: completedStrokes,
-    })
+  const {
+    stageRef,
+    artworkCanvasRef,
+    overlayCanvasRef,
+    drawFrame,
+    drawActiveStroke,
+    mapHandPointToArtwork,
+  } = useStageOverlay({
+    videoDimensions,
+    showCornerDots,
+    showFingerDots,
+    showPoseDots,
+    artworkStrokes: completedStrokes,
+  })
 
   useEffect(() => {
     drawActiveStrokeRef.current = drawActiveStroke
@@ -60,10 +75,29 @@ function App() {
   const handleTrackingFrame = useCallback(
     (handFrame: HandTrackingFrame, video: HTMLVideoElement, nowMs: number) => {
       const poseResult = processPoseFrame(video, nowMs)
-      drawFrame({ handFrame, poseFrame: poseResult.frame })
+
+      let isPinching = false
+      if (isPinchDrawingEnabledRef.current) {
+        const artworkPoint = handFrame.hand
+          ? mapHandPointToArtwork(handFrame.hand.indexTip)
+          : null
+
+        const pinchState = pinchControllerRef.current.step(
+          handFrame.hand,
+          artworkPoint,
+          {
+            beginStroke,
+            appendPoint,
+            finalizeStroke,
+          },
+        )
+        isPinching = pinchState.phase === 'pinching'
+      }
+
+      drawFrame({ handFrame, poseFrame: poseResult.frame, isPinching })
       return { poseInferenceMs: poseResult.inferenceMs }
     },
-    [processPoseFrame, drawFrame],
+    [processPoseFrame, mapHandPointToArtwork, beginStroke, appendPoint, finalizeStroke, drawFrame],
   )
 
   const handleTrackingReset = useCallback(() => {
@@ -163,6 +197,15 @@ function App() {
               ? `${videoDimensions.width} x ${videoDimensions.height}`
               : 'Not loaded'}
           </p>
+
+          <label className="corner-toggle">
+            <input
+              type="checkbox"
+              checked={isPinchDrawingEnabled}
+              onChange={(event) => setIsPinchDrawingEnabled(event.target.checked)}
+            />
+            Enable pinch drawing
+          </label>
 
           <label className="corner-toggle">
             <input

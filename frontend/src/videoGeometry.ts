@@ -79,6 +79,27 @@ export function mapNormalizedPointToStage(
   }
 }
 
+export function mapVideoPointToNormalizedStage(
+  point: Point2D,
+  videoSize: Size2D | null,
+  stageSize: Size2D,
+  options: MapVideoOptions = {},
+): Point2D | null {
+  if (!videoSize || !isPositiveSize(stageSize)) {
+    return null
+  }
+
+  const stagePoint = mapNormalizedPointToStage(point, videoSize, stageSize, options)
+  if (!stagePoint) {
+    return null
+  }
+
+  return {
+    x: stagePoint.x / stageSize.width,
+    y: stagePoint.y / stageSize.height,
+  }
+}
+
 export function getCanvasBackingSize(
   cssSize: Size2D,
   rawDpr = 1,

@@ -27,6 +27,7 @@ export interface OverlayRenderOptions {
   showCornerDots: boolean
   showFingerDots: boolean
   showPoseDots: boolean
+  isPinching?: boolean
   handFrame: HandTrackingFrame
   poseFrame: PoseTrackingFrame
 }
@@ -116,6 +117,7 @@ export function renderOverlayCanvas(
     showCornerDots,
     showFingerDots,
     showPoseDots,
+    isPinching = false,
     handFrame,
     poseFrame,
   } = options
@@ -159,7 +161,7 @@ export function renderOverlayCanvas(
     }
 
     if (indexPoint) {
-      drawDot(ctx, indexPoint, '#06b6d4', 9)
+      drawDot(ctx, indexPoint, isPinching ? '#22c55e' : '#06b6d4', isPinching ? 10 : 9)
     }
   }
 }

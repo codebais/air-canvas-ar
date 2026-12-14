@@ -3,7 +3,11 @@ import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmar
 import { renderOverlayCanvas } from './overlayRenderer'
 import { EMPTY_POSE_TRACKING_FRAME, type PoseTrackingFrame } from './poseLandmarks'
 import { renderArtworkCanvas, type StrokePath } from './strokeRenderer'
-import type { Size2D } from './videoGeometry'
+import {
+  mapVideoPointToNormalizedStage,
+  type Point2D,
+  type Size2D,
+} from './videoGeometry'
 
 export interface UseStageOverlayOptions {
   videoDimensions: Size2D | null
@@ -16,6 +20,7 @@ export interface UseStageOverlayOptions {
 export interface OverlayFrameInput {
   handFrame: HandTrackingFrame
   poseFrame: PoseTrackingFrame
+  isPinching?: boolean
 }
 
 export function useStageOverlay({
@@ -39,6 +44,7 @@ export function useStageOverlay({
   const activeStrokeRef = useRef<StrokePath | null>(null)
   const latestHandFrameRef = useRef<HandTrackingFrame>(EMPTY_HAND_TRACKING_FRAME)
   const latestPoseFrameRef = useRef<PoseTrackingFrame>(EMPTY_POSE_TRACKING_FRAME)
+  const isPinchingRef = useRef(false)
 
   useEffect(() => {
     const stage = stageRef.current
@@ -79,6 +85,7 @@ export function useStageOverlay({
       showCornerDots,
       showFingerDots,
       showPoseDots,
+      isPinching: isPinchingRef.current,
       handFrame: latestHandFrameRef.current,
       poseFrame: latestPoseFrameRef.current,
     })
@@ -108,22 +115,35 @@ export function useStageOverlay({
     renderArtworkCanvas(artworkCanvas, stageSizeRef.current, strokesToRender)
   }, [])
 
-  const drawFrame = useCallback(({ handFrame, poseFrame }: OverlayFrameInput) => {
-    latestHandFrameRef.current = handFrame
-    latestPoseFrameRef.current = poseFrame
+  const drawFrame = useCallback(
+    ({ handFrame, poseFrame, isPinching = false }: OverlayFrameInput) => {
+      latestHandFrameRef.current = handFrame
+      latestPoseFrameRef.current = poseFrame
+      isPinchingRef.current = isPinching
 
-    const canvas = overlayCanvasRef.current
-    if (!canvas) return
+      const canvas = overlayCanvasRef.current
+      if (!canvas) return
 
-    renderOverlayCanvas(canvas, {
-      stageSize: stageSizeRef.current,
-      videoDimensions: videoDimensionsRef.current,
-      showCornerDots: showCornerDotsRef.current,
-      showFingerDots: showFingerDotsRef.current,
-      showPoseDots: showPoseDotsRef.current,
-      handFrame,
-      poseFrame,
-    })
+      renderOverlayCanvas(canvas, {
+        stageSize: stageSizeRef.current,
+        videoDimensions: videoDimensionsRef.current,
+        showCornerDots: showCornerDotsRef.current,
+        showFingerDots: showFingerDotsRef.current,
+        showPoseDots: showPoseDotsRef.current,
+        isPinching,
+        handFrame,
+        poseFrame,
+      })
+    },
+    [],
+  )
+
+  const mapHandPointToArtwork = useCallback((videoPoint: Point2D): Point2D | null => {
+    return mapVideoPointToNormalizedStage(
+      videoPoint,
+      videoDimensionsRef.current,
+      stageSizeRef.current,
+    )
   }, [])
 
   return {
@@ -132,5 +152,6 @@ export function useStageOverlay({
     overlayCanvasRef,
     drawFrame,
     drawActiveStroke,
+    mapHandPointToArtwork,
   }
 }
