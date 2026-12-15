@@ -149,6 +149,19 @@ body {
   cursor: pointer;
 }
 
+.slider-control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+  font-size: 0.85rem;
+}
+
+.slider-control input[type='range'] {
+  width: 100%;
+  cursor: pointer;
+}
+
 .model-status {
   margin: 12px 0 0;
   font-size: 0.9rem;

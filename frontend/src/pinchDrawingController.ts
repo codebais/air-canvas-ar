@@ -5,6 +5,7 @@ import {
   type PinchState,
   type PinchThresholds,
 } from './pinchGesture'
+import { createStrokeSampler, type PointSmoothingConfig } from './pointSmoother'
 import type { Point2D } from './videoGeometry'
 
 export interface StrokeDrawActions {
@@ -13,7 +14,16 @@ export interface StrokeDrawActions {
   finalizeStroke: () => void
 }
 
-export function createPinchDrawingController(thresholds: PinchThresholds = {}) {
+export interface PinchDrawingControllerOptions {
+  thresholds?: PinchThresholds
+  smoothing?: PointSmoothingConfig
+}
+
+export function createPinchDrawingController(
+  options: PinchDrawingControllerOptions = {},
+) {
+  const thresholds = options.thresholds ?? {}
+  const sampler = createStrokeSampler(options.smoothing)
   let phase: PinchPhase = 'open'
 
   const step = (
@@ -25,16 +35,23 @@ export function createPinchDrawingController(thresholds: PinchThresholds = {}) {
     phase = next.phase
 
     if (next.event === 'start') {
+      sampler.reset()
       actions.beginStroke()
       if (artworkPoint) {
-        actions.appendPoint(artworkPoint)
+        const sampled = sampler.push(artworkPoint)
+        if (sampled) {
+          actions.appendPoint(sampled)
+        }
       }
       return next
     }
 
     if (next.event === 'hold') {
       if (artworkPoint) {
-        actions.appendPoint(artworkPoint)
+        const sampled = sampler.push(artworkPoint)
+        if (sampled) {
+          actions.appendPoint(sampled)
+        }
       }
       return next
     }
@@ -42,6 +59,7 @@ export function createPinchDrawingController(thresholds: PinchThresholds = {}) {
     // Tracking-loss rule: finalize any active stroke up to the last valid point
     // so reappearing elsewhere never joins across the gap.
     if (next.event === 'release' || next.event === 'lost') {
+      sampler.reset()
       actions.finalizeStroke()
     }
 
@@ -52,11 +70,17 @@ export function createPinchDrawingController(thresholds: PinchThresholds = {}) {
     if (phase === 'pinching') {
       actions.finalizeStroke()
     }
+    sampler.reset()
     phase = 'open'
   }
 
   const reset = (): void => {
+    sampler.reset()
     phase = 'open'
+  }
+
+  const setSmoothingConfig = (config: PointSmoothingConfig): void => {
+    sampler.reconfigure(config)
   }
 
   const getPhase = (): PinchPhase => phase
@@ -65,6 +89,7 @@ export function createPinchDrawingController(thresholds: PinchThresholds = {}) {
     step,
     interrupt,
     reset,
+    setSmoothingConfig,
     getPhase,
   }
 }

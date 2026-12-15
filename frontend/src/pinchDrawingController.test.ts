@@ -31,7 +31,9 @@ function makeHand(ratio: number, tipX: number, tipY: number, handScale = 0.2): T
 
 describe('createPinchDrawingController', () => {
   it('creates separate strokes across multiple pinches', () => {
-    const controller = createPinchDrawingController()
+    const controller = createPinchDrawingController({
+      smoothing: { windowSize: 1, minDistance: 0 },
+    })
     const session = createStrokeSession()
 
     const actions = {
@@ -66,7 +68,9 @@ describe('createPinchDrawingController', () => {
   })
 
   it('finalizes active stroke on tracking loss so reappearing pinched creates no jump line', () => {
-    const controller = createPinchDrawingController()
+    const controller = createPinchDrawingController({
+      smoothing: { windowSize: 1, minDistance: 0 },
+    })
     const session = createStrokeSession()
 
     const actions = {
@@ -149,5 +153,36 @@ describe('createPinchDrawingController', () => {
 
     expect(session.getActiveStroke()).toBeNull()
     expect(session.getCompletedStrokes()).toEqual([])
+  })
+
+  it('resets smoothing buffer on new stroke so previous stroke endpoint never pulls the next stroke', () => {
+    const controller = createPinchDrawingController({
+      smoothing: { windowSize: 4, minDistance: 0 },
+    })
+    const session = createStrokeSession()
+
+    const actions = {
+      beginStroke: () => session.beginStroke(),
+      appendPoint: session.appendPoint,
+      finalizeStroke: session.finalizeStroke,
+    }
+
+    // Stroke 1 ends near (0.9, 0.9)
+    const h1 = makeHand(0.25, 0.8, 0.8)
+    const h2 = makeHand(0.25, 0.9, 0.9)
+    const hRelease = makeHand(0.6, 0.9, 0.9)
+    controller.step(h1, h1.indexTip, actions)
+    controller.step(h2, h2.indexTip, actions)
+    controller.step(hRelease, hRelease.indexTip, actions)
+
+    // Stroke 2 begins at (0.1, 0.1) -> first point must stay exactly (0.1, 0.1)
+    const h3 = makeHand(0.25, 0.1, 0.1)
+    const h3Release = makeHand(0.6, 0.1, 0.1)
+    controller.step(h3, h3.indexTip, actions)
+    controller.step(h3Release, h3Release.indexTip, actions)
+
+    const strokes = session.getCompletedStrokes()
+    expect(strokes).toHaveLength(2)
+    expect(strokes[1].points[0]).toEqual({ x: 0.1, y: 0.1 })
   })
 })

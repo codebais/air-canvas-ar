@@ -2,6 +2,13 @@ import './App.css'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmarks'
 import { createPinchDrawingController } from './pinchDrawingController'
+import {
+  DEFAULT_MIN_POINT_DISTANCE,
+  DEFAULT_SMOOTHING_WINDOW,
+  MAX_MIN_POINT_DISTANCE,
+  MAX_SMOOTHING_WINDOW,
+  MIN_SMOOTHING_WINDOW,
+} from './pointSmoother'
 import { EMPTY_POSE_TRACKING_FRAME } from './poseLandmarks'
 import { type StrokePath } from './strokeRenderer'
 import { useCameraStream } from './useCameraStream'
@@ -15,6 +22,8 @@ function App() {
   const [showFingerDots, setShowFingerDots] = useState(true)
   const [showPoseDots, setShowPoseDots] = useState(true)
   const [isPinchDrawingEnabled, setIsPinchDrawingEnabled] = useState(true)
+  const [smoothingWindow, setSmoothingWindow] = useState(DEFAULT_SMOOTHING_WINDOW)
+  const [minPointDistance, setMinPointDistance] = useState(DEFAULT_MIN_POINT_DISTANCE)
   const drawActiveStrokeRef = useRef<((stroke: StrokePath | null) => void) | null>(null)
   const pinchControllerRef = useRef(createPinchDrawingController())
   const isPinchDrawingEnabledRef = useRef(isPinchDrawingEnabled)
@@ -134,6 +143,22 @@ function App() {
     }
   }
 
+  const handleSmoothingWindowChange = (windowSize: number) => {
+    setSmoothingWindow(windowSize)
+    pinchControllerRef.current.setSmoothingConfig({
+      windowSize,
+      minDistance: minPointDistance,
+    })
+  }
+
+  const handleMinDistanceChange = (minDistance: number) => {
+    setMinPointDistance(minDistance)
+    pinchControllerRef.current.setSmoothingConfig({
+      windowSize: smoothingWindow,
+      minDistance,
+    })
+  }
+
   const { modelState, retryHandModel, trackingStatsRef } = useHandTracking({
     videoRef,
     isCameraLive: cameraState.status === 'live',
@@ -231,6 +256,33 @@ function App() {
               onChange={(event) => handleTogglePinchDrawing(event.target.checked)}
             />
             Enable pinch drawing
+          </label>
+
+          <label className="slider-control">
+            <span>
+              Smoothing window: {smoothingWindow}
+              {smoothingWindow === 1 ? ' (raw)' : ''}
+            </span>
+            <input
+              type="range"
+              min={MIN_SMOOTHING_WINDOW}
+              max={MAX_SMOOTHING_WINDOW}
+              step={1}
+              value={smoothingWindow}
+              onChange={(event) => handleSmoothingWindowChange(Number(event.target.value))}
+            />
+          </label>
+
+          <label className="slider-control">
+            <span>Min point spacing: {minPointDistance.toFixed(3)}</span>
+            <input
+              type="range"
+              min={0}
+              max={MAX_MIN_POINT_DISTANCE}
+              step={0.001}
+              value={minPointDistance}
+              onChange={(event) => handleMinDistanceChange(Number(event.target.value))}
+            />
           </label>
 
           <label className="corner-toggle">
