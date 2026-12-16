@@ -8,11 +8,12 @@
   --color-bg: #F7F6F1;
   --color-surface: #FFFFFF;
   --color-stone: #EEECE5;
-  --color-text: #252723;
-  --color-muted: #6F726A;
-  --color-border: #E5E2D9;
+  --color-text: #1F231E;
+  --color-muted: #52554E;
+  --color-border: #C9C5B8;
   --color-accent: #84958A;
   --color-taupe: #B59A7C;
+  --color-focus: #1D4ED8;
 
   /* Typography */
   --font-sans: Inter, -apple-system, BlinkMacSystemFont,

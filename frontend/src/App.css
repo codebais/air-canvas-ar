@@ -71,13 +71,20 @@ body {
 
 .camera-controls button:disabled,
 .artwork-controls button:disabled {
-  opacity: 0.55;
+  background: var(--color-stone);
+  color: var(--color-muted);
+  opacity: 0.72;
   cursor: not-allowed;
 }
 
 .camera-controls button:focus-visible,
-.artwork-controls button:focus-visible {
-  outline: 2px solid var(--color-text);
+.artwork-controls button:focus-visible,
+.retry-model-button:focus-visible,
+.brush-swatch:focus-visible,
+.sidebar input[type='range']:focus-visible,
+.sidebar input[type='checkbox']:focus-visible,
+.sidebar input[type='color']:focus-visible {
+  outline: 3px solid var(--color-focus);
   outline-offset: 2px;
 }
 
@@ -162,6 +169,116 @@ body {
   cursor: pointer;
 }
 
+.brush-section {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+}
+
+.brush-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.brush-fieldset legend {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--color-text);
+  margin-bottom: 8px;
+}
+
+.brush-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.brush-swatch {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 2px solid var(--color-border);
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.brush-swatch[aria-pressed='true'] {
+  border-color: var(--color-text);
+  box-shadow:
+    0 0 0 2px var(--color-surface),
+    0 0 0 4px var(--color-text);
+}
+
+.brush-swatch-indicator {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--color-surface);
+  border: 2px solid var(--color-text);
+}
+
+.brush-color-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 0.85rem;
+}
+
+.brush-color-picker-row input[type='color'] {
+  width: 40px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.brush-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+
+.brush-preview-box {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.brush-preview-dot {
+  border-radius: 999px;
+  border: 1px solid rgba(31, 35, 30, 0.25);
+}
+
+.studio-status {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 0.85rem;
+}
+
 .model-status {
   margin: 12px 0 0;
   font-size: 0.9rem;
@@ -182,10 +299,7 @@ body {
   cursor: pointer;
 }
 
-.retry-model-button:focus-visible {
-  outline: 2px solid var(--color-text);
-  outline-offset: 2px;
-}
+/* Keyboard focus ring is shared in the rule block above. */
 
 /* Responsive layout */
 @media (max-width: 768px) {

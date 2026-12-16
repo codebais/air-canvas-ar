@@ -1,5 +1,16 @@
 import './App.css'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  BRUSH_COLOR_PRESETS,
+  DEFAULT_BRUSH_COLOR,
+  DEFAULT_BRUSH_WIDTH,
+  MAX_BRUSH_WIDTH,
+  MIN_BRUSH_WIDTH,
+  clampBrushWidth,
+  freezeBrushStyle,
+  getBrushColorLabel,
+  normalizeBrushColor,
+} from './brushSettings'
 import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmarks'
 import { createPinchDrawingController } from './pinchDrawingController'
 import {
@@ -22,15 +33,30 @@ function App() {
   const [showFingerDots, setShowFingerDots] = useState(true)
   const [showPoseDots, setShowPoseDots] = useState(true)
   const [isPinchDrawingEnabled, setIsPinchDrawingEnabled] = useState(true)
+  const [brushColor, setBrushColor] = useState(DEFAULT_BRUSH_COLOR)
+  const [brushWidth, setBrushWidth] = useState(DEFAULT_BRUSH_WIDTH)
+  const [studioStatus, setStudioStatus] = useState(
+    `Brush ready: ${getBrushColorLabel(DEFAULT_BRUSH_COLOR)}, ${DEFAULT_BRUSH_WIDTH}px`,
+  )
   const [smoothingWindow, setSmoothingWindow] = useState(DEFAULT_SMOOTHING_WINDOW)
   const [minPointDistance, setMinPointDistance] = useState(DEFAULT_MIN_POINT_DISTANCE)
   const drawActiveStrokeRef = useRef<((stroke: StrokePath | null) => void) | null>(null)
   const pinchControllerRef = useRef(createPinchDrawingController())
   const isPinchDrawingEnabledRef = useRef(isPinchDrawingEnabled)
+  const brushColorRef = useRef(brushColor)
+  const brushWidthRef = useRef(brushWidth)
 
   useEffect(() => {
     isPinchDrawingEnabledRef.current = isPinchDrawingEnabled
   }, [isPinchDrawingEnabled])
+
+  useEffect(() => {
+    brushColorRef.current = brushColor
+  }, [brushColor])
+
+  useEffect(() => {
+    brushWidthRef.current = brushWidth
+  }, [brushWidth])
 
   const handleActiveStrokeChange = useCallback((activeStroke: StrokePath | null) => {
     drawActiveStrokeRef.current?.(activeStroke)
@@ -81,6 +107,14 @@ function App() {
   const { poseModelState, retryPoseModel, processPoseFrame, clearPoseFrame } =
     usePoseTracking()
 
+  const beginBrushStroke = useCallback(() => {
+    const frozenBrush = freezeBrushStyle({
+      color: brushColorRef.current,
+      width: brushWidthRef.current,
+    })
+    beginStroke(frozenBrush)
+  }, [beginStroke])
+
   const handleTrackingFrame = useCallback(
     (handFrame: HandTrackingFrame, video: HTMLVideoElement, nowMs: number) => {
       const poseResult = processPoseFrame(video, nowMs)
@@ -95,7 +129,7 @@ function App() {
           handFrame.hand,
           artworkPoint,
           {
-            beginStroke,
+            beginStroke: beginBrushStroke,
             appendPoint,
             finalizeStroke,
           },
@@ -106,12 +140,19 @@ function App() {
       drawFrame({ handFrame, poseFrame: poseResult.frame, isPinching })
       return { poseInferenceMs: poseResult.inferenceMs }
     },
-    [processPoseFrame, mapHandPointToArtwork, beginStroke, appendPoint, finalizeStroke, drawFrame],
+    [
+      processPoseFrame,
+      mapHandPointToArtwork,
+      beginBrushStroke,
+      appendPoint,
+      finalizeStroke,
+      drawFrame,
+    ],
   )
 
   const handleTrackingReset = useCallback(() => {
     pinchControllerRef.current.interrupt({
-      beginStroke,
+      beginStroke: beginBrushStroke,
       appendPoint,
       finalizeStroke,
     })
@@ -120,11 +161,26 @@ function App() {
       handFrame: EMPTY_HAND_TRACKING_FRAME,
       poseFrame: EMPTY_POSE_TRACKING_FRAME,
     })
-  }, [beginStroke, appendPoint, finalizeStroke, clearPoseFrame, drawFrame])
+  }, [beginBrushStroke, appendPoint, finalizeStroke, clearPoseFrame, drawFrame])
+
+  const handleManualBeginStroke = () => {
+    beginBrushStroke()
+    setStudioStatus(
+      `Started stroke with ${getBrushColorLabel(brushColor)}, ${brushWidth}px`,
+    )
+  }
+
+  const handleManualFinalizeStroke = () => {
+    const finalized = finalizeStroke()
+    setStudioStatus(
+      finalized ? 'Stroke completed and saved' : 'Discarded empty stroke',
+    )
+  }
 
   const handleDrawTestPath = () => {
     pinchControllerRef.current.reset()
     loadTestPath()
+    setStudioStatus('Loaded sample test path')
   }
 
   const handleClearArtwork = () => {
@@ -132,15 +188,34 @@ function App() {
     clearArtwork()
   }
 
+  const handleBrushColorChange = (rawColor: string) => {
+    const nextColor = normalizeBrushColor(rawColor)
+    brushColorRef.current = nextColor
+    setBrushColor(nextColor)
+    setStudioStatus(
+      `Brush color set to ${getBrushColorLabel(nextColor)} (${brushWidth}px)`,
+    )
+  }
+
+  const handleBrushWidthChange = (rawWidth: number) => {
+    const nextWidth = clampBrushWidth(rawWidth)
+    brushWidthRef.current = nextWidth
+    setBrushWidth(nextWidth)
+    setStudioStatus(
+      `Brush size set to ${nextWidth} pixels (${getBrushColorLabel(brushColor)})`,
+    )
+  }
+
   const handleTogglePinchDrawing = (enabled: boolean) => {
     setIsPinchDrawingEnabled(enabled)
     if (!enabled) {
       pinchControllerRef.current.interrupt({
-        beginStroke,
+        beginStroke: beginBrushStroke,
         appendPoint,
         finalizeStroke,
       })
     }
+    setStudioStatus(enabled ? 'Pinch drawing enabled' : 'Pinch drawing paused')
   }
 
   const handleSmoothingWindowChange = (windowSize: number) => {
@@ -203,7 +278,7 @@ function App() {
           <div className="artwork-controls">
             <button
               type="button"
-              onClick={() => beginStroke()}
+              onClick={handleManualBeginStroke}
               disabled={isStrokeActive}
             >
               start stroke
@@ -217,7 +292,7 @@ function App() {
             </button>
             <button
               type="button"
-              onClick={finalizeStroke}
+              onClick={handleManualFinalizeStroke}
               disabled={!isStrokeActive}
             >
               finalize stroke
@@ -236,6 +311,83 @@ function App() {
               clear artwork
             </button>
           </div>
+
+          <section className="brush-section" aria-label="Brush controls">
+            <fieldset className="brush-fieldset">
+              <legend>Brush color</legend>
+              <div className="brush-swatches">
+                {BRUSH_COLOR_PRESETS.map((preset) => {
+                  const isSelected = brushColor === preset.value
+                  return (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      className="brush-swatch"
+                      style={{ backgroundColor: preset.value }}
+                      aria-label={`Select ${preset.label} brush`}
+                      aria-pressed={isSelected}
+                      title={preset.label}
+                      onClick={() => handleBrushColorChange(preset.value)}
+                    >
+                      {isSelected && (
+                        <span className="brush-swatch-indicator" aria-hidden="true" />
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+            </fieldset>
+
+            <div className="brush-color-picker-row">
+              <label htmlFor="brush-color-input">
+                Custom color ({getBrushColorLabel(brushColor)})
+              </label>
+              <input
+                id="brush-color-input"
+                type="color"
+                value={brushColor}
+                onChange={(event) => handleBrushColorChange(event.target.value)}
+              />
+            </div>
+
+            <div className="slider-control">
+              <label htmlFor="brush-size-range">
+                Brush size: {brushWidth}px
+              </label>
+              <input
+                id="brush-size-range"
+                type="range"
+                min={MIN_BRUSH_WIDTH}
+                max={MAX_BRUSH_WIDTH}
+                step={1}
+                value={brushWidth}
+                aria-valuetext={`${brushWidth} pixels`}
+                onChange={(event) =>
+                  handleBrushWidthChange(Number(event.target.value))
+                }
+              />
+            </div>
+
+            <div className="brush-preview-row">
+              <span className="brush-preview-box" aria-hidden="true">
+                <span
+                  className="brush-preview-dot"
+                  style={{
+                    width: `${brushWidth}px`,
+                    height: `${brushWidth}px`,
+                    backgroundColor: brushColor,
+                  }}
+                />
+              </span>
+              <span>
+                Active brush: {getBrushColorLabel(brushColor)}, {brushWidth}px
+              </span>
+            </div>
+          </section>
+
+          <p className="studio-status" role="status" aria-live="polite">
+            {studioStatus}
+          </p>
 
           <p className="video-meta">
             Completed strokes: {completedStrokes.length}
@@ -258,32 +410,38 @@ function App() {
             Enable pinch drawing
           </label>
 
-          <label className="slider-control">
-            <span>
+          <div className="slider-control">
+            <label htmlFor="smoothing-window-range">
               Smoothing window: {smoothingWindow}
               {smoothingWindow === 1 ? ' (raw)' : ''}
-            </span>
+            </label>
             <input
+              id="smoothing-window-range"
               type="range"
               min={MIN_SMOOTHING_WINDOW}
               max={MAX_SMOOTHING_WINDOW}
               step={1}
               value={smoothingWindow}
+              aria-valuetext={`${smoothingWindow} samples`}
               onChange={(event) => handleSmoothingWindowChange(Number(event.target.value))}
             />
-          </label>
+          </div>
 
-          <label className="slider-control">
-            <span>Min point spacing: {minPointDistance.toFixed(3)}</span>
+          <div className="slider-control">
+            <label htmlFor="min-distance-range">
+              Min point spacing: {minPointDistance.toFixed(3)}
+            </label>
             <input
+              id="min-distance-range"
               type="range"
               min={0}
               max={MAX_MIN_POINT_DISTANCE}
               step={0.001}
               value={minPointDistance}
+              aria-valuetext={`${minPointDistance.toFixed(3)} stage units`}
               onChange={(event) => handleMinDistanceChange(Number(event.target.value))}
             />
-          </label>
+          </div>
 
           <label className="corner-toggle">
             <input
