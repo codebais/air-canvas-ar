@@ -24,18 +24,25 @@ export function useStrokeDrawing(options: UseStrokeDrawingOptions = {}) {
   const syntheticPointIndexRef = useRef(0)
   const [completedStrokes, setCompletedStrokes] = useState<readonly StrokePath[]>([])
   const [isStrokeActive, setIsStrokeActive] = useState(false)
+  const completedStrokesRef = useRef<readonly StrokePath[]>(completedStrokes)
 
   const onActiveStrokeChangeRef = useRef(options.onActiveStrokeChange)
   useEffect(() => {
     onActiveStrokeChangeRef.current = options.onActiveStrokeChange
   }, [options.onActiveStrokeChange])
 
+  useEffect(() => {
+    completedStrokesRef.current = completedStrokes
+  }, [completedStrokes])
+
   const beginStroke = useCallback((style?: StrokeStyleOptions) => {
     if (activeStrokeRef.current) {
       const previous = finalizeActiveStroke(activeStrokeRef.current)
       activeStrokeRef.current = null
       if (previous) {
-        setCompletedStrokes((prev) => [...prev, previous])
+        const nextCompleted = [...completedStrokesRef.current, previous]
+        completedStrokesRef.current = nextCompleted
+        setCompletedStrokes(nextCompleted)
       }
     }
 
@@ -86,28 +93,41 @@ export function useStrokeDrawing(options: UseStrokeDrawingOptions = {}) {
       return null
     }
 
-    setCompletedStrokes((prev) => [...prev, finalized])
+    const nextCompleted = [...completedStrokesRef.current, finalized]
+    completedStrokesRef.current = nextCompleted
+    setCompletedStrokes(nextCompleted)
     return finalized
   }, [])
 
   const loadTestPath = useCallback(() => {
     activeStrokeRef.current = null
-    setIsStrokeActive(false)
-    onActiveStrokeChangeRef.current?.(null)
-    setCompletedStrokes(
-      SYNTHETIC_TEST_STROKES.map((stroke) => ({
-        ...stroke,
-        points: stroke.points.map((p) => ({ x: p.x, y: p.y })),
-      })),
-    )
-  }, [])
-
-  const clearArtwork = useCallback(() => {
-    activeStrokeRef.current = null
     syntheticPointIndexRef.current = 0
     setIsStrokeActive(false)
     onActiveStrokeChangeRef.current?.(null)
+    const testStrokes = SYNTHETIC_TEST_STROKES.map((stroke) => ({
+      ...stroke,
+      points: stroke.points.map((p) => ({ x: p.x, y: p.y })),
+    }))
+    completedStrokesRef.current = testStrokes
+    setCompletedStrokes(testStrokes)
+  }, [])
+
+  const clearArtwork = useCallback(() => {
+    const hadActiveStroke = activeStrokeRef.current !== null
+    const clearedCompletedCount = completedStrokesRef.current.length
+
+    activeStrokeRef.current = null
+    syntheticPointIndexRef.current = 0
+    nextStrokeNumberRef.current = 1
+    completedStrokesRef.current = []
+    setIsStrokeActive(false)
+    onActiveStrokeChangeRef.current?.(null)
     setCompletedStrokes([])
+
+    return {
+      clearedCompletedCount,
+      hadActiveStroke,
+    }
   }, [])
 
   return {

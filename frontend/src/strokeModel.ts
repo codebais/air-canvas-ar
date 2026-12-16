@@ -19,6 +19,11 @@ export interface StrokeStyleOptions {
   width?: number
 }
 
+export interface ClearStrokeSessionResult {
+  clearedCompletedCount: number
+  hadActiveStroke: boolean
+}
+
 export const SYNTHETIC_BUFFER_POINTS: readonly Point2D[] = [
   { x: 0.2, y: 0.3 },
   { x: 0.35, y: 0.55 },
@@ -126,9 +131,15 @@ export function createStrokeSession() {
     return activeSnapshot ? [...completedStrokes, activeSnapshot] : [...completedStrokes]
   }
 
-  const clearAll = () => {
+  const clearAll = (): ClearStrokeSessionResult => {
+    const result: ClearStrokeSessionResult = {
+      clearedCompletedCount: completedStrokes.length,
+      hadActiveStroke: activeStroke !== null,
+    }
     activeStroke = null
     completedStrokes = []
+    nextStrokeNumber = 1
+    return result
   }
 
   return {

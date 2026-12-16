@@ -99,9 +99,22 @@ describe('createStrokeSession', () => {
     session.appendPoint({ x: 0.6, y: 0.6 })
     expect(session.getAllDrawableStrokes()).toHaveLength(2)
 
-    session.clearAll()
+    const summary = session.clearAll()
+    expect(summary).toEqual({
+      clearedCompletedCount: 1,
+      hadActiveStroke: true,
+    })
     expect(session.getActiveStroke()).toBeNull()
     expect(session.getCompletedStrokes()).toEqual([])
     expect(session.getAllDrawableStrokes()).toEqual([])
+
+    // Stroke numbering resets cleanly after clearing, and clearing empty canvas is safe.
+    const restarted = session.beginStroke({ color: '#3b82f6', width: 12 })
+    expect(restarted.id).toBe('stroke-1')
+    expect(session.finalizeStroke()).toBeNull()
+    expect(session.clearAll()).toEqual({
+      clearedCompletedCount: 0,
+      hadActiveStroke: false,
+    })
   })
 })

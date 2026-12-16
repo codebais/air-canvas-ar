@@ -45,6 +45,8 @@ function App() {
   const isPinchDrawingEnabledRef = useRef(isPinchDrawingEnabled)
   const brushColorRef = useRef(brushColor)
   const brushWidthRef = useRef(brushWidth)
+  const startStrokeButtonRef = useRef<HTMLButtonElement>(null)
+  const clearArtworkButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     isPinchDrawingEnabledRef.current = isPinchDrawingEnabled
@@ -184,8 +186,26 @@ function App() {
   }
 
   const handleClearArtwork = () => {
+    const wasClearFocused =
+      document.activeElement === clearArtworkButtonRef.current
     pinchControllerRef.current.reset()
-    clearArtwork()
+    const { clearedCompletedCount, hadActiveStroke } = clearArtwork()
+
+    if (clearedCompletedCount > 0) {
+      const noun = clearedCompletedCount === 1 ? 'stroke' : 'strokes'
+      setStudioStatus(`Cleared ${clearedCompletedCount} completed ${noun}`)
+    } else if (hadActiveStroke) {
+      setStudioStatus('Cleared active stroke')
+    } else {
+      setStudioStatus('Canvas is already clear')
+    }
+
+    // Keep keyboard users from losing focus when Clear disables itself.
+    if (wasClearFocused) {
+      window.requestAnimationFrame(() => {
+        startStrokeButtonRef.current?.focus()
+      })
+    }
   }
 
   const handleBrushColorChange = (rawColor: string) => {
@@ -277,6 +297,7 @@ function App() {
 
           <div className="artwork-controls">
             <button
+              ref={startStrokeButtonRef}
               type="button"
               onClick={handleManualBeginStroke}
               disabled={isStrokeActive}
@@ -304,6 +325,7 @@ function App() {
               draw test path
             </button>
             <button
+              ref={clearArtworkButtonRef}
               type="button"
               onClick={handleClearArtwork}
               disabled={completedStrokes.length === 0 && !isStrokeActive}

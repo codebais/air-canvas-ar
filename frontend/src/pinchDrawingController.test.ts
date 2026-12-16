@@ -185,4 +185,51 @@ describe('createPinchDrawingController', () => {
     expect(strokes).toHaveLength(2)
     expect(strokes[1].points[0]).toEqual({ x: 0.1, y: 0.1 })
   })
+
+  it('clears completed and active artwork cleanly and starts fresh on next pinch', () => {
+    const controller = createPinchDrawingController({
+      smoothing: { windowSize: 4, minDistance: 0 },
+    })
+    const session = createStrokeSession()
+
+    const actions = {
+      beginStroke: () => session.beginStroke({ color: '#ec4899', width: 12 }),
+      appendPoint: session.appendPoint,
+      finalizeStroke: session.finalizeStroke,
+    }
+
+    // Completed stroke 1 + active stroke 2 in progress
+    const s1Start = makeHand(0.25, 0.2, 0.2)
+    const s1End = makeHand(0.6, 0.25, 0.25)
+    controller.step(s1Start, s1Start.indexTip, actions)
+    controller.step(s1End, s1End.indexTip, actions)
+
+    const s2Active = makeHand(0.25, 0.75, 0.75)
+    controller.step(s2Active, s2Active.indexTip, actions)
+    expect(session.getCompletedStrokes()).toHaveLength(1)
+    expect(session.getActiveStroke()).not.toBeNull()
+
+    // Clear resets both controller state and stroke session state
+    controller.reset()
+    const clearSummary = session.clearAll()
+
+    expect(clearSummary).toEqual({
+      clearedCompletedCount: 1,
+      hadActiveStroke: true,
+    })
+    expect(controller.getPhase()).toBe('open')
+    expect(session.getCompletedStrokes()).toEqual([])
+    expect(session.getActiveStroke()).toBeNull()
+
+    // Next pinch after clearing starts cleanly at stroke-1 with no old smoothing bias
+    const freshStart = makeHand(0.25, 0.1, 0.15)
+    const freshRelease = makeHand(0.6, 0.12, 0.18)
+    controller.step(freshStart, freshStart.indexTip, actions)
+    controller.step(freshRelease, freshRelease.indexTip, actions)
+
+    const newCompleted = session.getCompletedStrokes()
+    expect(newCompleted).toHaveLength(1)
+    expect(newCompleted[0].id).toBe('stroke-1')
+    expect(newCompleted[0].points).toEqual([{ x: 0.1, y: 0.15 }])
+  })
 })
