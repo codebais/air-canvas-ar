@@ -19,12 +19,17 @@ export interface PinchDrawingControllerOptions {
   smoothing?: PointSmoothingConfig
 }
 
+export interface ResetControllerOptions {
+  waitForOpen?: boolean
+}
+
 export function createPinchDrawingController(
   options: PinchDrawingControllerOptions = {},
 ) {
   const thresholds = options.thresholds ?? {}
   const sampler = createStrokeSampler(options.smoothing)
   let phase: PinchPhase = 'open'
+  let waitingForReleaseAfterReset = false
 
   const step = (
     hand: TrackedHand | null | undefined,
@@ -32,6 +37,20 @@ export function createPinchDrawingController(
     actions: StrokeDrawActions,
   ): PinchState => {
     const next = nextPinchState(phase, hand, thresholds)
+
+    // Guard against drawing stray dots right after Clear/re-enable while still pinched.
+    if (waitingForReleaseAfterReset) {
+      if (next.phase === 'pinching') {
+        phase = 'open'
+        return {
+          phase: 'open',
+          event: 'none',
+          metrics: next.metrics,
+        }
+      }
+      waitingForReleaseAfterReset = false
+    }
+
     phase = next.phase
 
     if (next.event === 'start') {
@@ -66,17 +85,22 @@ export function createPinchDrawingController(
     return next
   }
 
-  const interrupt = (actions: StrokeDrawActions): void => {
+  const interrupt = (
+    actions: StrokeDrawActions,
+    interruptOptions: ResetControllerOptions = {},
+  ): void => {
     if (phase === 'pinching') {
       actions.finalizeStroke()
     }
     sampler.reset()
     phase = 'open'
+    waitingForReleaseAfterReset = interruptOptions.waitForOpen ?? false
   }
 
-  const reset = (): void => {
+  const reset = (resetOptions: ResetControllerOptions = {}): void => {
     sampler.reset()
     phase = 'open'
+    waitingForReleaseAfterReset = resetOptions.waitForOpen ?? false
   }
 
   const setSmoothingConfig = (config: PointSmoothingConfig): void => {

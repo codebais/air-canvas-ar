@@ -188,7 +188,7 @@ function App() {
   const handleClearArtwork = () => {
     const wasClearFocused =
       document.activeElement === clearArtworkButtonRef.current
-    pinchControllerRef.current.reset()
+    pinchControllerRef.current.reset({ waitForOpen: true })
     const { clearedCompletedCount, hadActiveStroke } = clearArtwork()
 
     if (clearedCompletedCount > 0) {
@@ -228,7 +228,9 @@ function App() {
 
   const handleTogglePinchDrawing = (enabled: boolean) => {
     setIsPinchDrawingEnabled(enabled)
-    if (!enabled) {
+    if (enabled) {
+      pinchControllerRef.current.reset({ waitForOpen: true })
+    } else {
       pinchControllerRef.current.interrupt({
         beginStroke: beginBrushStroke,
         appendPoint,
