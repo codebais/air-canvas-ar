@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { logger } from './logger'
 import {
+  STAGE_RESIZE_POLICY,
   createStagePhysicsWorld,
   getVideoAlignedSpawnPoint,
   type PhysicsBodyRenderSnapshot,
@@ -64,9 +66,26 @@ export function useStagePhysics({
 
     if (!worldRef.current || worldRef.current.isDisposed()) {
       worldRef.current = createStagePhysicsWorld(stageSize)
+      updateTelemetryText(performance.now(), true)
+      onOverlayNeedsDrawRef.current()
+      return
+    }
+
+    const previousSize = worldRef.current.getDiagnostics().stageSize
+    if (worldRef.current.rebuildForResize(stageSize)) {
+      logger.info('physics.world.rebuilt_on_resize', {
+        policy: STAGE_RESIZE_POLICY,
+        fromWidth: previousSize.width,
+        fromHeight: previousSize.height,
+        toWidth: stageSize.width,
+        toHeight: stageSize.height,
+      })
+      setHasDynamicBodies(false)
+      setDynamicBodyCount(0)
+      updateTelemetryText(performance.now(), true)
       onOverlayNeedsDrawRef.current()
     }
-  }, [stageSize])
+  }, [stageSize, updateTelemetryText])
 
   useEffect(() => {
     return () => {

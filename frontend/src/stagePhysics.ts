@@ -6,6 +6,9 @@ export const MAX_FRAME_DELTA_MS = 50
 export const MAX_SUBSTEPS_PER_FRAME = 4
 export const DEFAULT_STAGE_GRAVITY_Y = 1
 export const DEFAULT_STAGE_BALL_RADIUS = 20
+export const STAGE_BOUNDARY_THICKNESS = 48
+export const STAGE_BOUNDARY_INSET = 6
+export const STAGE_RESIZE_POLICY = 'rebuild-and-reset' as const
 
 export interface FixedTimestepStepResult {
   frameDeltaMs: number
@@ -33,14 +36,17 @@ export interface PhysicsBodyRenderSnapshot {
 export interface StagePhysicsDiagnostics {
   bodyCount: number
   dynamicBodyCount: number
+  staticBodyCount: number
   totalSubsteps: number
   cappedFrameCount: number
+  resizeCount: number
   lastFrameDeltaMs: number
   stageSize: Size2D
 }
 
 export interface SpawnBallOptions {
   position?: Point2D
+  initialVelocity?: Point2D
   radius?: number
   restitution?: number
   friction?: number
@@ -152,12 +158,12 @@ export function getVideoAlignedSpawnPoint(
 }
 
 export function createStagePhysicsWorld(initialStageSize: Size2D) {
-  const stageSize: Size2D = {
-    width: Math.max(1, initialStageSize.width),
-    height: Math.max(1, initialStageSize.height),
+  let stageSize: Size2D = {
+    width: Math.max(1, Math.round(initialStageSize.width)),
+    height: Math.max(1, Math.round(initialStageSize.height)),
   }
 
-  const engine = Matter.Engine.create({
+  let engine = Matter.Engine.create({
     gravity: { x: 0, y: DEFAULT_STAGE_GRAVITY_Y },
   })
 
@@ -166,6 +172,7 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
   let accumulatorMs = 0
   let totalSubsteps = 0
   let cappedFrameCount = 0
+  let resizeCount = 0
   let lastFrameDeltaMs = 0
   let disposed = false
 
@@ -173,6 +180,76 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
     trackedBodies.set(meta.id, meta)
     Matter.Composite.add(engine.world, meta.body)
   }
+
+  const addStageBoundaries = (size: Size2D): void => {
+    const t = STAGE_BOUNDARY_THICKNESS
+    const inset = STAGE_BOUNDARY_INSET
+    const wallCommon = {
+      isStatic: true,
+      restitution: 0.55,
+      friction: 0.2,
+    }
+    const boundarySpecs: Array<{
+      label: string
+      x: number
+      y: number
+      width: number
+      height: number
+    }> = [
+      {
+        label: 'stage-wall-floor',
+        x: size.width / 2,
+        y: size.height - inset + t / 2,
+        width: size.width + t * 2,
+        height: t,
+      },
+      {
+        label: 'stage-wall-left',
+        x: inset - t / 2,
+        y: size.height / 2,
+        width: t,
+        height: size.height + t * 2,
+      },
+      {
+        label: 'stage-wall-right',
+        x: size.width - inset + t / 2,
+        y: size.height / 2,
+        width: t,
+        height: size.height + t * 2,
+      },
+      {
+        label: 'stage-wall-ceiling',
+        x: size.width / 2,
+        y: -t / 2,
+        width: size.width + t * 2,
+        height: t,
+      },
+    ]
+
+    for (const spec of boundarySpecs) {
+      const body = Matter.Bodies.rectangle(
+        spec.x,
+        spec.y,
+        spec.width,
+        spec.height,
+        {
+          ...wallCommon,
+          label: spec.label,
+        },
+      )
+      registerBody({
+        id: body.id,
+        kind: 'rectangle',
+        body,
+        width: spec.width,
+        height: spec.height,
+        fillColor: 'rgba(15, 23, 42, 0.38)',
+        strokeColor: 'rgba(255, 255, 255, 0.35)',
+      })
+    }
+  }
+
+  addStageBoundaries(stageSize)
 
   const spawnBall = (options: SpawnBallOptions = {}): PhysicsBodyRenderSnapshot | null => {
     if (disposed) {
@@ -199,6 +276,17 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
       frictionAir: 0.004,
       label: 'stage-ball',
     })
+
+    if (
+      options.initialVelocity &&
+      Number.isFinite(options.initialVelocity.x) &&
+      Number.isFinite(options.initialVelocity.y)
+    ) {
+      Matter.Body.setVelocity(body, {
+        x: options.initialVelocity.x,
+        y: options.initialVelocity.y,
+      })
+    }
 
     const meta: TrackedBodyMeta = {
       id: body.id,
@@ -324,8 +412,11 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
 
   const getDiagnostics = (): StagePhysicsDiagnostics => {
     let dynamicBodyCount = 0
+    let staticBodyCount = 0
     for (const meta of trackedBodies.values()) {
-      if (!meta.body.isStatic) {
+      if (meta.body.isStatic) {
+        staticBodyCount += 1
+      } else {
         dynamicBodyCount += 1
       }
     }
@@ -333,11 +424,54 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
     return {
       bodyCount: engine.world.bodies.length,
       dynamicBodyCount,
+      staticBodyCount,
       totalSubsteps,
       cappedFrameCount,
+      resizeCount,
       lastFrameDeltaMs,
       stageSize: { ...stageSize },
     }
+  }
+
+  /**
+   * Resize policy ('rebuild-and-reset'): rebuild static boundaries for the new
+   * stage size and reset dynamic bodies/timing cleanly so moving walls never trap objects.
+   */
+  const rebuildForResize = (nextSize: Size2D): boolean => {
+    if (
+      disposed ||
+      !Number.isFinite(nextSize.width) ||
+      !Number.isFinite(nextSize.height) ||
+      nextSize.width <= 0 ||
+      nextSize.height <= 0
+    ) {
+      return false
+    }
+
+    const normalizedWidth = Math.max(1, Math.round(nextSize.width))
+    const normalizedHeight = Math.max(1, Math.round(nextSize.height))
+    if (
+      normalizedWidth === stageSize.width &&
+      normalizedHeight === stageSize.height
+    ) {
+      return false
+    }
+
+    trackedBodies.clear()
+    Matter.Composite.clear(engine.world, false)
+    Matter.Engine.clear(engine)
+
+    stageSize = { width: normalizedWidth, height: normalizedHeight }
+    engine = Matter.Engine.create({
+      gravity: { x: 0, y: DEFAULT_STAGE_GRAVITY_Y },
+    })
+    addStageBoundaries(stageSize)
+    resetTiming()
+    totalSubsteps = 0
+    cappedFrameCount = 0
+    resizeCount += 1
+
+    return true
   }
 
   const dispose = (): void => {
@@ -355,6 +489,7 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
     spawnBall,
     stepAtTimestamp,
     resetTiming,
+    rebuildForResize,
     pruneOffstageDynamicBodies,
     clearDynamicBodies,
     getRenderBodies,

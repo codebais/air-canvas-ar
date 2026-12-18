@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   FIXED_TIMESTEP_MS,
   MAX_FRAME_DELTA_MS,
+  STAGE_BOUNDARY_INSET,
+  STAGE_RESIZE_POLICY,
   computeFixedTimestepSteps,
   createStagePhysicsWorld,
   getVideoAlignedSpawnPoint,
@@ -79,9 +81,12 @@ describe('getVideoAlignedSpawnPoint & createStagePhysicsWorld', () => {
     // Normal ~17ms tick runs 1 fixed step
     expect(world.stepAtTimestamp(17)).toBe(true)
 
-    const afterOneStep = world.getRenderBodies()[0]
-    expect(afterOneStep.x).toBeCloseTo(480, 5)
-    expect(afterOneStep.y).toBeGreaterThan(40)
+    const afterOneStep = world
+      .getRenderBodies()
+      .find((body) => body.label === 'stage-ball')
+    expect(afterOneStep).toBeDefined()
+    expect(afterOneStep!.x).toBeCloseTo(480, 5)
+    expect(afterOneStep!.y).toBeGreaterThan(40)
 
     // Jump 20 seconds (tab backgrounded): must cap delta cleanly to <= 3 substeps
     world.stepAtTimestamp(20_017)
@@ -95,25 +100,104 @@ describe('getVideoAlignedSpawnPoint & createStagePhysicsWorld', () => {
     expect(world.getDiagnostics().bodyCount).toBe(0)
   })
 
-  it('prunes balls that fall well past the bottom before boundaries exist and clears cleanly', () => {
+  it('creates static floor, walls, and ceiling that keep falling and moving balls contained', () => {
     const world = createStagePhysicsWorld({ width: 800, height: 450 })
-    world.spawnBall({ position: { x: 400, y: 40 } })
+    const initialDiag = world.getDiagnostics()
+    expect(initialDiag.staticBodyCount).toBe(4)
+    expect(initialDiag.dynamicBodyCount).toBe(0)
+
+    const labels = world.getRenderBodies().map((b) => b.label)
+    expect(labels).toContain('stage-wall-floor')
+    expect(labels).toContain('stage-wall-left')
+    expect(labels).toContain('stage-wall-right')
+    expect(labels).toContain('stage-wall-ceiling')
+
+    // Give a ball fast horizontal velocity toward the right wall + let gravity pull it to the floor
+    world.spawnBall({
+      position: { x: 700, y: 200 },
+      initialVelocity: { x: 18, y: 0 },
+      radius: 20,
+      restitution: 0.8,
+    })
 
     let timeMs = 0
     world.stepAtTimestamp(timeMs)
+    let hitFloorOrWall = false
+
     for (let i = 0; i < 120; i += 1) {
       timeMs += 17
       world.stepAtTimestamp(timeMs)
+      const ball = world.getRenderBodies().find((b) => b.label === 'stage-ball')!
+      // Ball center stays comfortably inside stage floor & side walls
+      expect(ball.x).toBeGreaterThanOrEqual(STAGE_BOUNDARY_INSET)
+      expect(ball.x).toBeLessThanOrEqual(800 - STAGE_BOUNDARY_INSET)
+      expect(ball.y).toBeLessThanOrEqual(450 - STAGE_BOUNDARY_INSET)
+
+      if (ball.x < 700) {
+        hitFloorOrWall = true
+      }
     }
 
-    const removed = world.pruneOffstageDynamicBodies(100)
-    expect(removed).toBe(1)
-    expect(world.getDiagnostics().dynamicBodyCount).toBe(0)
+    // Ball bounced back left off the right wall instead of flying offscreen
+    expect(hitFloorOrWall).toBe(true)
 
-    world.spawnBall({ position: { x: 200, y: 60 } })
-    expect(world.getDiagnostics().dynamicBodyCount).toBe(1)
+    // Out-of-bounds pruner still sweeps explicit rogue offstage spawns while keeping static walls
+    world.spawnBall({ position: { x: 400, y: 900 } })
+    const pruned = world.pruneOffstageDynamicBodies(100)
+    expect(pruned).toBe(1)
+    expect(world.getDiagnostics().staticBodyCount).toBe(4)
+
     world.clearDynamicBodies()
     expect(world.getDiagnostics().dynamicBodyCount).toBe(0)
+    expect(world.getDiagnostics().staticBodyCount).toBe(4)
+
+    world.dispose()
+  })
+
+  it('rebuilds boundaries and resets dynamic bodies on stage resize per STAGE_RESIZE_POLICY', () => {
+    expect(STAGE_RESIZE_POLICY).toBe('rebuild-and-reset')
+
+    const world = createStagePhysicsWorld({ width: 960, height: 540 })
+    world.spawnBall({ position: { x: 850, y: 120 } })
+    world.stepAtTimestamp(0)
+    world.stepAtTimestamp(17)
+    expect(world.getDiagnostics().dynamicBodyCount).toBe(1)
+
+    // Identical size is a safe no-op that preserves active balls
+    expect(world.rebuildForResize({ width: 960, height: 540 })).toBe(false)
+    expect(world.getDiagnostics().dynamicBodyCount).toBe(1)
+    expect(world.getDiagnostics().resizeCount).toBe(0)
+
+    // Resizing to smaller stage rebuilds walls cleanly and clears old dynamic bodies
+    expect(world.rebuildForResize({ width: 480, height: 270 })).toBe(true)
+    const afterResize = world.getDiagnostics()
+    expect(afterResize.stageSize).toEqual({ width: 480, height: 270 })
+    expect(afterResize.staticBodyCount).toBe(4)
+    expect(afterResize.dynamicBodyCount).toBe(0)
+    expect(afterResize.resizeCount).toBe(1)
+    expect(afterResize.totalSubsteps).toBe(0)
+
+    const rightWall = world
+      .getRenderBodies()
+      .find((b) => b.label === 'stage-wall-right')!
+    const floorWall = world
+      .getRenderBodies()
+      .find((b) => b.label === 'stage-wall-floor')!
+
+    // Inner faces align with 480 - inset (474) and 270 - inset (264)
+    expect(rightWall.x - rightWall.width! / 2).toBe(480 - STAGE_BOUNDARY_INSET)
+    expect(floorWall.y - floorWall.height! / 2).toBe(270 - STAGE_BOUNDARY_INSET)
+
+    // Dropping a ball in the resized world bounces inside the new 270px-tall floor
+    world.spawnBall({ position: { x: 240, y: 40 }, radius: 18 })
+    let t = 0
+    world.stepAtTimestamp(t)
+    for (let i = 0; i < 90; i += 1) {
+      t += 17
+      world.stepAtTimestamp(t)
+    }
+    const ball = world.getRenderBodies().find((b) => b.label === 'stage-ball')!
+    expect(ball.y).toBeLessThanOrEqual(270 - STAGE_BOUNDARY_INSET)
 
     world.dispose()
   })
