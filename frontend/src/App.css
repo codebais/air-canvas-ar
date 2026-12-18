@@ -279,6 +279,87 @@ body {
   font-size: 0.85rem;
 }
 
+.sandbox-panel {
+  margin-top: 20px;
+  max-width: 960px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+
+.sandbox-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.sandbox-header h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.sandbox-badge {
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+
+.sandbox-layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.sandbox-canvas {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.sandbox-controls {
+  flex: 1;
+  min-width: 220px;
+}
+
+.sandbox-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sandbox-buttons button {
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.sandbox-buttons button:disabled {
+  background: var(--color-stone);
+  color: var(--color-muted);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.sandbox-buttons button:focus-visible,
+.sandbox-controls input[type='range']:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.sandbox-telemetry,
+.sandbox-note {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+}
+
 .model-status {
   margin: 12px 0 0;
   font-size: 0.9rem;

@@ -21,6 +21,7 @@ import {
   MIN_SMOOTHING_WINDOW,
 } from './pointSmoother'
 import { EMPTY_POSE_TRACKING_FRAME } from './poseLandmarks'
+import { PhysicsSandboxPanel } from './PhysicsSandboxPanel'
 import { type StrokePath } from './strokeRenderer'
 import { useCameraStream } from './useCameraStream'
 import { useHandTracking } from './useHandTracking'
@@ -561,6 +562,8 @@ function App() {
               aria-hidden="true"
             />
           </div>
+
+          <PhysicsSandboxPanel />
         </section>
       </div>
     </main>
