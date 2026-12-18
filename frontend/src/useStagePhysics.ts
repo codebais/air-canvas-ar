@@ -1,0 +1,192 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  createStagePhysicsWorld,
+  getVideoAlignedSpawnPoint,
+  type PhysicsBodyRenderSnapshot,
+} from './stagePhysics'
+import type { Size2D } from './videoGeometry'
+
+export interface UseStagePhysicsOptions {
+  stageSize: Size2D
+  videoDimensions: Size2D | null
+  isExternalLoopActive: boolean
+  onOverlayNeedsDraw: () => void
+}
+
+export function useStagePhysics({
+  stageSize,
+  videoDimensions,
+  isExternalLoopActive,
+  onOverlayNeedsDraw,
+}: UseStagePhysicsOptions) {
+  const worldRef = useRef<ReturnType<typeof createStagePhysicsWorld> | null>(null)
+  const rafIdRef = useRef<number | null>(null)
+  const physicsStatsRef = useRef<HTMLParagraphElement>(null)
+  const lastUiUpdateMsRef = useRef(0)
+
+  const stageSizeRef = useRef(stageSize)
+  const videoDimensionsRef = useRef(videoDimensions)
+  const onOverlayNeedsDrawRef = useRef(onOverlayNeedsDraw)
+
+  const [hasDynamicBodies, setHasDynamicBodies] = useState(false)
+  const [dynamicBodyCount, setDynamicBodyCount] = useState(0)
+
+  useEffect(() => {
+    stageSizeRef.current = stageSize
+    videoDimensionsRef.current = videoDimensions
+    onOverlayNeedsDrawRef.current = onOverlayNeedsDraw
+  }, [stageSize, videoDimensions, onOverlayNeedsDraw])
+
+  const updateTelemetryText = useCallback(
+    (nowMs: number, force = false) => {
+      const world = worldRef.current
+      const el = physicsStatsRef.current
+      if (!world || !el) return
+
+      if (!force && nowMs - lastUiUpdateMsRef.current < 250) {
+        return
+      }
+      lastUiUpdateMsRef.current = nowMs
+
+      const diag = world.getDiagnostics()
+      el.textContent =
+        diag.dynamicBodyCount === 0
+          ? 'Stage physics: idle'
+          : `Stage physics: ${diag.dynamicBodyCount} ball(s) | Substeps: ${diag.totalSubsteps} | Delta caps: ${diag.cappedFrameCount}`
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (stageSize.width <= 0 || stageSize.height <= 0) {
+      return
+    }
+
+    if (!worldRef.current || worldRef.current.isDisposed()) {
+      worldRef.current = createStagePhysicsWorld(stageSize)
+      onOverlayNeedsDrawRef.current()
+    }
+  }, [stageSize])
+
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+        rafIdRef.current = null
+      }
+      worldRef.current?.dispose()
+      worldRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    worldRef.current?.resetTiming()
+  }, [isExternalLoopActive])
+
+  const stepPhysicsAt = useCallback(
+    (nowMs: number): boolean => {
+      const world = worldRef.current
+      if (!world || world.isDisposed()) {
+        return false
+      }
+
+      const hadDynamicBefore = world.getDiagnostics().dynamicBodyCount > 0
+      const stepped = world.stepAtTimestamp(nowMs)
+      const pruned = world.pruneOffstageDynamicBodies()
+      const diag = world.getDiagnostics()
+
+      if (diag.dynamicBodyCount === 0) {
+        setHasDynamicBodies(false)
+        setDynamicBodyCount(0)
+        updateTelemetryText(nowMs, true)
+      } else {
+        setDynamicBodyCount((prev) =>
+          prev === diag.dynamicBodyCount ? prev : diag.dynamicBodyCount,
+        )
+        updateTelemetryText(nowMs)
+      }
+
+      return stepped || (hadDynamicBefore && pruned > 0)
+    },
+    [updateTelemetryText],
+  )
+
+  // Only run a fallback RAF loop when no camera tracking loop is driving ticks.
+  useEffect(() => {
+    if (isExternalLoopActive || !hasDynamicBodies) {
+      return
+    }
+
+    let isLoopActive = true
+    worldRef.current?.resetTiming()
+
+    const tick = (nowMs: number) => {
+      if (!isLoopActive) return
+      stepPhysicsAt(nowMs)
+      onOverlayNeedsDrawRef.current()
+      if (isLoopActive) {
+        rafIdRef.current = requestAnimationFrame(tick)
+      }
+    }
+
+    rafIdRef.current = requestAnimationFrame(tick)
+
+    return () => {
+      isLoopActive = false
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+        rafIdRef.current = null
+      }
+      worldRef.current?.resetTiming()
+    }
+  }, [isExternalLoopActive, hasDynamicBodies, stepPhysicsAt])
+
+  const getPhysicsBodies = useCallback((): readonly PhysicsBodyRenderSnapshot[] => {
+    return worldRef.current?.getRenderBodies() ?? []
+  }, [])
+
+  const dropStageBall = useCallback(() => {
+    const currentStage = stageSizeRef.current
+    if (currentStage.width <= 0 || currentStage.height <= 0) {
+      return
+    }
+
+    if (!worldRef.current || worldRef.current.isDisposed()) {
+      worldRef.current = createStagePhysicsWorld(currentStage)
+    }
+
+    const spawnPoint = getVideoAlignedSpawnPoint(
+      currentStage,
+      videoDimensionsRef.current,
+    )
+    if (!spawnPoint) return
+
+    worldRef.current.spawnBall({ position: spawnPoint })
+    worldRef.current.resetTiming()
+    const diag = worldRef.current.getDiagnostics()
+    setDynamicBodyCount(diag.dynamicBodyCount)
+    setHasDynamicBodies(diag.dynamicBodyCount > 0)
+    updateTelemetryText(performance.now(), true)
+    onOverlayNeedsDrawRef.current()
+  }, [updateTelemetryText])
+
+  const clearStagePhysics = useCallback(() => {
+    const world = worldRef.current
+    if (!world || world.isDisposed()) return
+
+    world.clearDynamicBodies()
+    setDynamicBodyCount(0)
+    setHasDynamicBodies(false)
+    updateTelemetryText(performance.now(), true)
+    onOverlayNeedsDrawRef.current()
+  }, [updateTelemetryText])
+
+  return {
+    stepPhysicsAt,
+    getPhysicsBodies,
+    dropStageBall,
+    clearStagePhysics,
+    dynamicBodyCount,
+    physicsStatsRef,
+  }
+}

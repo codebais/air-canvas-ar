@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmarks'
 import { renderOverlayCanvas } from './overlayRenderer'
 import { EMPTY_POSE_TRACKING_FRAME, type PoseTrackingFrame } from './poseLandmarks'
+import type { PhysicsBodyRenderSnapshot } from './stagePhysics'
 import { renderArtworkCanvas, type StrokePath } from './strokeRenderer'
 import {
   mapVideoPointToNormalizedStage,
@@ -15,6 +16,7 @@ export interface UseStageOverlayOptions {
   showFingerDots: boolean
   showPoseDots: boolean
   artworkStrokes: readonly StrokePath[]
+  getPhysicsBodies?: () => readonly PhysicsBodyRenderSnapshot[]
 }
 
 export interface OverlayFrameInput {
@@ -29,6 +31,7 @@ export function useStageOverlay({
   showFingerDots,
   showPoseDots,
   artworkStrokes,
+  getPhysicsBodies,
 }: UseStageOverlayOptions) {
   const stageRef = useRef<HTMLDivElement>(null)
   const artworkCanvasRef = useRef<HTMLCanvasElement>(null)
@@ -41,10 +44,15 @@ export function useStageOverlay({
   const showFingerDotsRef = useRef(showFingerDots)
   const showPoseDotsRef = useRef(showPoseDots)
   const artworkStrokesRef = useRef<readonly StrokePath[]>(artworkStrokes)
+  const getPhysicsBodiesRef = useRef(getPhysicsBodies)
   const activeStrokeRef = useRef<StrokePath | null>(null)
   const latestHandFrameRef = useRef<HandTrackingFrame>(EMPTY_HAND_TRACKING_FRAME)
   const latestPoseFrameRef = useRef<PoseTrackingFrame>(EMPTY_POSE_TRACKING_FRAME)
   const isPinchingRef = useRef(false)
+
+  useEffect(() => {
+    getPhysicsBodiesRef.current = getPhysicsBodies
+  }, [getPhysicsBodies])
 
   useEffect(() => {
     const stage = stageRef.current
@@ -69,6 +77,23 @@ export function useStageOverlay({
     }
   }, [])
 
+  const redrawOverlay = useCallback(() => {
+    const canvas = overlayCanvasRef.current
+    if (!canvas) return
+
+    renderOverlayCanvas(canvas, {
+      stageSize: stageSizeRef.current,
+      videoDimensions: videoDimensionsRef.current,
+      showCornerDots: showCornerDotsRef.current,
+      showFingerDots: showFingerDotsRef.current,
+      showPoseDots: showPoseDotsRef.current,
+      isPinching: isPinchingRef.current,
+      handFrame: latestHandFrameRef.current,
+      poseFrame: latestPoseFrameRef.current,
+      physicsBodies: getPhysicsBodiesRef.current?.() ?? [],
+    })
+  }, [])
+
   useEffect(() => {
     stageSizeRef.current = stageSize
     videoDimensionsRef.current = videoDimensions
@@ -76,20 +101,15 @@ export function useStageOverlay({
     showFingerDotsRef.current = showFingerDots
     showPoseDotsRef.current = showPoseDots
 
-    const canvas = overlayCanvasRef.current
-    if (!canvas) return
-
-    renderOverlayCanvas(canvas, {
-      stageSize,
-      videoDimensions,
-      showCornerDots,
-      showFingerDots,
-      showPoseDots,
-      isPinching: isPinchingRef.current,
-      handFrame: latestHandFrameRef.current,
-      poseFrame: latestPoseFrameRef.current,
-    })
-  }, [stageSize, videoDimensions, showCornerDots, showFingerDots, showPoseDots])
+    redrawOverlay()
+  }, [
+    stageSize,
+    videoDimensions,
+    showCornerDots,
+    showFingerDots,
+    showPoseDots,
+    redrawOverlay,
+  ])
 
   useEffect(() => {
     artworkStrokesRef.current = artworkStrokes
@@ -120,22 +140,9 @@ export function useStageOverlay({
       latestHandFrameRef.current = handFrame
       latestPoseFrameRef.current = poseFrame
       isPinchingRef.current = isPinching
-
-      const canvas = overlayCanvasRef.current
-      if (!canvas) return
-
-      renderOverlayCanvas(canvas, {
-        stageSize: stageSizeRef.current,
-        videoDimensions: videoDimensionsRef.current,
-        showCornerDots: showCornerDotsRef.current,
-        showFingerDots: showFingerDotsRef.current,
-        showPoseDots: showPoseDotsRef.current,
-        isPinching,
-        handFrame,
-        poseFrame,
-      })
+      redrawOverlay()
     },
-    [],
+    [redrawOverlay],
   )
 
   const mapHandPointToArtwork = useCallback((videoPoint: Point2D): Point2D | null => {
@@ -150,8 +157,10 @@ export function useStageOverlay({
     stageRef,
     artworkCanvasRef,
     overlayCanvasRef,
+    stageSize,
     drawFrame,
     drawActiveStroke,
+    redrawOverlay,
     mapHandPointToArtwork,
   }
 }

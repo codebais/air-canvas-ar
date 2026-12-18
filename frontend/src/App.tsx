@@ -22,11 +22,13 @@ import {
 } from './pointSmoother'
 import { EMPTY_POSE_TRACKING_FRAME } from './poseLandmarks'
 import { PhysicsSandboxPanel } from './PhysicsSandboxPanel'
+import type { PhysicsBodyRenderSnapshot } from './stagePhysics'
 import { type StrokePath } from './strokeRenderer'
 import { useCameraStream } from './useCameraStream'
 import { useHandTracking } from './useHandTracking'
 import { usePoseTracking } from './usePoseTracking'
 import { useStageOverlay } from './useStageOverlay'
+import { useStagePhysics } from './useStagePhysics'
 import { useStrokeDrawing } from './useStrokeDrawing'
 
 function App() {
@@ -42,6 +44,8 @@ function App() {
   const [smoothingWindow, setSmoothingWindow] = useState(DEFAULT_SMOOTHING_WINDOW)
   const [minPointDistance, setMinPointDistance] = useState(DEFAULT_MIN_POINT_DISTANCE)
   const drawActiveStrokeRef = useRef<((stroke: StrokePath | null) => void) | null>(null)
+  const getPhysicsBodiesRef = useRef<(() => readonly PhysicsBodyRenderSnapshot[]) | null>(null)
+  const stepPhysicsAtRef = useRef<((nowMs: number) => boolean) | null>(null)
   const pinchControllerRef = useRef(createPinchDrawingController())
   const isPinchDrawingEnabledRef = useRef(isPinchDrawingEnabled)
   const brushColorRef = useRef(brushColor)
@@ -88,12 +92,18 @@ function App() {
     handleLoadedMetadata,
   } = useCameraStream()
 
+  const readPhysicsBodies = useCallback(() => {
+    return getPhysicsBodiesRef.current?.() ?? []
+  }, [])
+
   const {
     stageRef,
     artworkCanvasRef,
     overlayCanvasRef,
+    stageSize,
     drawFrame,
     drawActiveStroke,
+    redrawOverlay,
     mapHandPointToArtwork,
   } = useStageOverlay({
     videoDimensions,
@@ -101,6 +111,7 @@ function App() {
     showFingerDots,
     showPoseDots,
     artworkStrokes: completedStrokes,
+    getPhysicsBodies: readPhysicsBodies,
   })
 
   useEffect(() => {
@@ -140,6 +151,7 @@ function App() {
         isPinching = pinchState.phase === 'pinching'
       }
 
+      stepPhysicsAtRef.current?.(nowMs)
       drawFrame({ handFrame, poseFrame: poseResult.frame, isPinching })
       return { poseInferenceMs: poseResult.inferenceMs }
     },
@@ -151,6 +163,15 @@ function App() {
       finalizeStroke,
       drawFrame,
     ],
+  )
+
+  const handleTrackingAnimationTick = useCallback(
+    (nowMs: number) => {
+      if (stepPhysicsAtRef.current?.(nowMs)) {
+        redrawOverlay()
+      }
+    },
+    [redrawOverlay],
   )
 
   const handleTrackingReset = useCallback(() => {
@@ -261,8 +282,39 @@ function App() {
     videoRef,
     isCameraLive: cameraState.status === 'live',
     onFrame: handleTrackingFrame,
+    onAnimationTick: handleTrackingAnimationTick,
     onReset: handleTrackingReset,
   })
+
+  const {
+    stepPhysicsAt,
+    getPhysicsBodies,
+    dropStageBall,
+    clearStagePhysics,
+    dynamicBodyCount,
+    physicsStatsRef,
+  } = useStagePhysics({
+    stageSize,
+    videoDimensions,
+    isExternalLoopActive:
+      cameraState.status === 'live' && modelState.status === 'ready',
+    onOverlayNeedsDraw: redrawOverlay,
+  })
+
+  useEffect(() => {
+    stepPhysicsAtRef.current = stepPhysicsAt
+    getPhysicsBodiesRef.current = getPhysicsBodies
+  }, [stepPhysicsAt, getPhysicsBodies])
+
+  const handleDropStageBall = () => {
+    dropStageBall()
+    setStudioStatus('Dropped test ball into stage world')
+  }
+
+  const handleClearStagePhysics = () => {
+    clearStagePhysics()
+    setStudioStatus('Cleared stage physics balls')
+  }
 
   const isError = cameraState.status === 'error'
   const isRequestingOrLive =
@@ -334,6 +386,19 @@ function App() {
               disabled={completedStrokes.length === 0 && !isStrokeActive}
             >
               clear artwork
+            </button>
+            <button
+              type="button"
+              onClick={handleDropStageBall}
+            >
+              drop stage ball
+            </button>
+            <button
+              type="button"
+              onClick={handleClearStagePhysics}
+              disabled={dynamicBodyCount === 0}
+            >
+              clear stage balls
             </button>
           </div>
 
@@ -505,6 +570,10 @@ function App() {
 
           <p className="tracking-stats" ref={trackingStatsRef}>
             Frames: idle
+          </p>
+
+          <p className="tracking-stats" ref={physicsStatsRef}>
+            Stage physics: idle
           </p>
 
           {modelState.errorMessage && (

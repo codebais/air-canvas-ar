@@ -2,6 +2,10 @@ import { prepareCanvas2D } from './canvas2d'
 import type { HandTrackingFrame } from './handLandmarks'
 import { type PoseBodyLandmarks, type PoseTrackingFrame } from './poseLandmarks'
 import {
+  renderPhysicsBodies,
+  type PhysicsBodyRenderSnapshot,
+} from './stagePhysics'
+import {
   getContainedVideoRect,
   mapNormalizedPointToStage,
   type Point2D,
@@ -30,6 +34,7 @@ export interface OverlayRenderOptions {
   isPinching?: boolean
   handFrame: HandTrackingFrame
   poseFrame: PoseTrackingFrame
+  physicsBodies?: readonly PhysicsBodyRenderSnapshot[]
 }
 
 const POSE_POINT_STYLES: Array<{
@@ -120,48 +125,51 @@ export function renderOverlayCanvas(
     isPinching = false,
     handFrame,
     poseFrame,
+    physicsBodies = [],
   } = options
 
   const ctx = prepareCanvas2D(canvas, stageSize)
   if (!ctx) return
 
-  if (!videoDimensions) {
-    return
+  if (videoDimensions) {
+    if (showCornerDots) {
+      const videoRect = getContainedVideoRect(videoDimensions, stageSize)
+      if (videoRect) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)'
+        ctx.lineWidth = 2
+        ctx.strokeRect(videoRect.x, videoRect.y, videoRect.width, videoRect.height)
+      }
+
+      for (const marker of CORNER_MARKERS) {
+        const mapped = mapNormalizedPointToStage(marker.point, videoDimensions, stageSize)
+        if (!mapped) continue
+
+        ctx.beginPath()
+        ctx.arc(mapped.x, mapped.y, 7, 0, Math.PI * 2)
+        ctx.fillStyle = marker.color
+        ctx.fill()
+      }
+    }
+
+    if (showPoseDots && poseFrame.pose) {
+      drawPoseOverlay(ctx, poseFrame.pose, videoDimensions, stageSize)
+    }
+
+    if (showFingerDots && handFrame.hand) {
+      const thumbPoint = mapNormalizedPointToStage(handFrame.hand.thumbTip, videoDimensions, stageSize)
+      const indexPoint = mapNormalizedPointToStage(handFrame.hand.indexTip, videoDimensions, stageSize)
+
+      if (thumbPoint) {
+        drawDot(ctx, thumbPoint, '#f97316', 8)
+      }
+
+      if (indexPoint) {
+        drawDot(ctx, indexPoint, isPinching ? '#22c55e' : '#06b6d4', isPinching ? 10 : 9)
+      }
+    }
   }
 
-  if (showCornerDots) {
-    const videoRect = getContainedVideoRect(videoDimensions, stageSize)
-    if (videoRect) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)'
-      ctx.lineWidth = 2
-      ctx.strokeRect(videoRect.x, videoRect.y, videoRect.width, videoRect.height)
-    }
-
-    for (const marker of CORNER_MARKERS) {
-      const mapped = mapNormalizedPointToStage(marker.point, videoDimensions, stageSize)
-      if (!mapped) continue
-
-      ctx.beginPath()
-      ctx.arc(mapped.x, mapped.y, 7, 0, Math.PI * 2)
-      ctx.fillStyle = marker.color
-      ctx.fill()
-    }
-  }
-
-  if (showPoseDots && poseFrame.pose) {
-    drawPoseOverlay(ctx, poseFrame.pose, videoDimensions, stageSize)
-  }
-
-  if (showFingerDots && handFrame.hand) {
-    const thumbPoint = mapNormalizedPointToStage(handFrame.hand.thumbTip, videoDimensions, stageSize)
-    const indexPoint = mapNormalizedPointToStage(handFrame.hand.indexTip, videoDimensions, stageSize)
-
-    if (thumbPoint) {
-      drawDot(ctx, thumbPoint, '#f97316', 8)
-    }
-
-    if (indexPoint) {
-      drawDot(ctx, indexPoint, isPinching ? '#22c55e' : '#06b6d4', isPinching ? 10 : 9)
-    }
+  if (physicsBodies.length > 0) {
+    renderPhysicsBodies(ctx, physicsBodies)
   }
 }

@@ -28,6 +28,7 @@ export interface UseHandTrackingOptions {
     video: HTMLVideoElement,
     nowMs: number,
   ) => HandFrameCallbackResult | void
+  onAnimationTick?: (nowMs: number) => void
   onReset?: () => void
 }
 
@@ -48,6 +49,7 @@ export function useHandTracking({
   isCameraLive,
   handIndex = DEFAULT_HAND_INDEX,
   onFrame,
+  onAnimationTick,
   onReset,
 }: UseHandTrackingOptions) {
   const {
@@ -66,12 +68,14 @@ export function useHandTracking({
   const rafIdRef = useRef<number | null>(null)
   const trackingStatsRef = useRef<HTMLParagraphElement>(null)
   const onFrameRef = useRef(onFrame)
+  const onAnimationTickRef = useRef(onAnimationTick)
   const onResetRef = useRef(onReset)
 
   useEffect(() => {
     onFrameRef.current = onFrame
+    onAnimationTickRef.current = onAnimationTick
     onResetRef.current = onReset
-  }, [onFrame, onReset])
+  }, [onFrame, onAnimationTick, onReset])
 
   const isModelReady = modelState.status === 'ready'
 
@@ -133,6 +137,7 @@ export function useHandTracking({
           }
         } else {
           metrics.recordSkippedFrame()
+          onAnimationTickRef.current?.(nowMs)
         }
 
         if (statsElement && nowMs - lastStatsUpdateMs >= 250) {
