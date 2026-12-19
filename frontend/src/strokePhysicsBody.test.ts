@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MIN_SEGMENT_LENGTH_PX,
   computeSegmentSpec,
   createNormalizedStrokeCompoundBody,
   createOpenStrokeCompoundBody,
+  extractValidStrokeSegments,
 } from './strokePhysicsBody'
+import { DEFAULT_STROKE_COLOR, DEFAULT_STROKE_WIDTH } from './strokeRenderer'
 import { createStagePhysicsWorld } from './stagePhysics'
 
 describe('computeSegmentSpec & createOpenStrokeCompoundBody', () => {
@@ -133,5 +136,157 @@ describe('computeSegmentSpec & createOpenStrokeCompoundBody', () => {
     expect(compound).not.toBeNull()
     expect(compound?.segments[0].length).toBe(400)
     expect(compound?.segments[0].midpoint).toEqual({ x: 400, y: 100 })
+  })
+})
+
+describe('degenerate segment handling', () => {
+  it('returns null for zero-length, sub-threshold, empty, or single-point paths', () => {
+    expect(computeSegmentSpec({ x: 50, y: 50 }, { x: 50, y: 50 }, 10)).toBeNull()
+    expect(computeSegmentSpec({ x: 50, y: 50 }, { x: 50.4, y: 50.4 }, 10)).toBeNull()
+
+    // Even if caller passes 0 or negative threshold, minimum length guard prevents zero-length parts
+    expect(
+      computeSegmentSpec({ x: 50, y: 50 }, { x: 50.2, y: 50 }, 10, 0),
+    ).toBeNull()
+    expect(
+      computeSegmentSpec({ x: 50, y: 50 }, { x: 50.2, y: 50 }, 10, -5),
+    ).toBeNull()
+
+    expect(
+      createOpenStrokeCompoundBody({
+        id: 'empty',
+        color: '#14b8a6',
+        width: 10,
+        points: [],
+      }),
+    ).toBeNull()
+
+    expect(
+      createOpenStrokeCompoundBody({
+        id: 'single-dot',
+        color: '#14b8a6',
+        width: 10,
+        points: [{ x: 100, y: 100 }],
+      }),
+    ).toBeNull()
+
+    expect(
+      createOpenStrokeCompoundBody({
+        id: 'duplicate-points',
+        color: '#14b8a6',
+        width: 10,
+        points: [
+          { x: 120, y: 120 },
+          { x: 120, y: 120 },
+          { x: 120.2, y: 120.1 },
+        ],
+      }),
+    ).toBeNull()
+  })
+
+  it('skips zero-length and non-finite points inside noisy paths without gaps or NaN values', () => {
+    const noisyStroke = {
+      id: 'noisy',
+      color: '#f97316',
+      width: 10,
+      points: [
+        { x: 10, y: 20 },
+        { x: 10, y: 20 }, // duplicate
+        { x: 10.3, y: 20.2 }, // sub-pixel jitter < 1px
+        { x: Number.NaN, y: 40 }, // invalid NaN vertex
+        { x: 60, y: Number.POSITIVE_INFINITY }, // invalid Infinity vertex
+        { x: 110, y: 20 }, // valid 100px step from (10, 20)
+        { x: 110.2, y: 20.1 }, // tiny trailing jitter
+      ],
+    }
+
+    const segments = extractValidStrokeSegments(
+      noisyStroke.points,
+      noisyStroke.width,
+      MIN_SEGMENT_LENGTH_PX,
+    )
+    expect(segments).toHaveLength(1)
+    expect(segments[0]).toEqual({
+      start: { x: 10, y: 20 },
+      end: { x: 110, y: 20 },
+      midpoint: { x: 60, y: 20 },
+      length: 100,
+      thickness: 10,
+      angle: 0,
+    })
+
+    const compound = createOpenStrokeCompoundBody(noisyStroke)
+    expect(compound).not.toBeNull()
+    expect(compound?.segments).toHaveLength(1)
+    expect(compound?.capCount).toBe(2)
+    expect(Number.isFinite(compound!.body.position.x)).toBe(true)
+    expect(Number.isFinite(compound!.body.position.y)).toBe(true)
+    expect(Number.isFinite(compound!.body.inertia)).toBe(true)
+  })
+
+  it('bridges consecutive sub-threshold micro-steps once cumulative distance reaches threshold', () => {
+    const microPoints = [
+      { x: 0, y: 0 },
+      { x: 0.4, y: 0 },
+      { x: 0.8, y: 0 },
+      { x: 1.5, y: 0 },
+    ]
+
+    const segments = extractValidStrokeSegments(microPoints, 8, 1)
+    expect(segments).toHaveLength(1)
+    expect(segments[0].start).toEqual({ x: 0, y: 0 })
+    expect(segments[0].end).toEqual({ x: 1.5, y: 0 })
+    expect(segments[0].length).toBeCloseTo(1.5, 10)
+  })
+
+  it('sanitizes invalid thickness/color metadata, hairpin overlap, and invalid stage sizes safely', () => {
+    const badMetaCompound = createOpenStrokeCompoundBody({
+      id: 'bad-meta',
+      color: '   ',
+      width: -4,
+      points: [
+        { x: 50, y: 50 },
+        { x: 150, y: 50 },
+        { x: 50, y: 50 }, // 180-degree foldback hairpin
+      ],
+    })
+
+    expect(badMetaCompound).not.toBeNull()
+    expect(badMetaCompound?.color).toBe(DEFAULT_STROKE_COLOR)
+    expect(badMetaCompound?.width).toBe(DEFAULT_STROKE_WIDTH)
+    expect(badMetaCompound?.segments).toHaveLength(2)
+    expect(Number.isFinite(badMetaCompound!.body.mass)).toBe(true)
+    expect(badMetaCompound!.body.mass).toBeGreaterThan(0)
+    expect(Number.isFinite(badMetaCompound!.body.inertia)).toBe(true)
+
+    expect(
+      createNormalizedStrokeCompoundBody(
+        {
+          id: 'bad-stage',
+          color: '#3b82f6',
+          width: 10,
+          points: [
+            { x: 0.2, y: 0.2 },
+            { x: 0.8, y: 0.2 },
+          ],
+        },
+        { width: 0, height: 400 },
+      ),
+    ).toBeNull()
+
+    expect(
+      createNormalizedStrokeCompoundBody(
+        {
+          id: 'nan-points',
+          color: '#3b82f6',
+          width: 10,
+          points: [
+            { x: Number.NaN, y: 0.2 },
+            { x: 0.8, y: Number.NEGATIVE_INFINITY },
+          ],
+        },
+        { width: 800, height: 400 },
+      ),
+    ).toBeNull()
   })
 })
