@@ -290,6 +290,7 @@ function App() {
     stepPhysicsAt,
     getPhysicsBodies,
     dropStageBall,
+    dropStrokesToStage,
     clearStagePhysics,
     dynamicBodyCount,
     physicsStatsRef,
@@ -311,9 +312,18 @@ function App() {
     setStudioStatus('Dropped test ball into stage world')
   }
 
+  const handleDropStrokes = () => {
+    const count = dropStrokesToStage(completedStrokes)
+    setStudioStatus(
+      count > 0
+        ? `Dropped ${count} stroke ${count === 1 ? 'body' : 'bodies'} into stage physics`
+        : 'Draw a multi-point stroke first to drop into physics',
+    )
+  }
+
   const handleClearStagePhysics = () => {
     clearStagePhysics()
-    setStudioStatus('Cleared stage physics balls')
+    setStudioStatus('Cleared stage physics bodies')
   }
 
   const isError = cameraState.status === 'error'
@@ -395,10 +405,17 @@ function App() {
             </button>
             <button
               type="button"
+              onClick={handleDropStrokes}
+              disabled={completedStrokes.length === 0}
+            >
+              drop strokes
+            </button>
+            <button
+              type="button"
               onClick={handleClearStagePhysics}
               disabled={dynamicBodyCount === 0}
             >
-              clear stage balls
+              clear physics
             </button>
           </div>
 

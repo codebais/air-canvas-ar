@@ -6,6 +6,7 @@ import {
   getVideoAlignedSpawnPoint,
   type PhysicsBodyRenderSnapshot,
 } from './stagePhysics'
+import type { StrokePath } from './strokeRenderer'
 import type { Size2D } from './videoGeometry'
 
 export interface UseStagePhysicsOptions {
@@ -54,7 +55,7 @@ export function useStagePhysics({
       el.textContent =
         diag.dynamicBodyCount === 0
           ? 'Stage physics: idle'
-          : `Stage physics: ${diag.dynamicBodyCount} ball(s) | Substeps: ${diag.totalSubsteps} | Delta caps: ${diag.cappedFrameCount}`
+          : `Stage physics: ${diag.dynamicBodyCount} body(ies) | Substeps: ${diag.totalSubsteps} | Delta caps: ${diag.cappedFrameCount}`
     },
     [],
   )
@@ -189,6 +190,38 @@ export function useStagePhysics({
     onOverlayNeedsDrawRef.current()
   }, [updateTelemetryText])
 
+  const dropStrokesToStage = useCallback(
+    (strokes: readonly StrokePath[]): number => {
+      const currentStage = stageSizeRef.current
+      if (currentStage.width <= 0 || currentStage.height <= 0) {
+        return 0
+      }
+
+      if (!worldRef.current || worldRef.current.isDisposed()) {
+        worldRef.current = createStagePhysicsWorld(currentStage)
+      }
+
+      let spawnedCount = 0
+      for (const stroke of strokes) {
+        if (worldRef.current.spawnStrokeBody(stroke)) {
+          spawnedCount += 1
+        }
+      }
+
+      if (spawnedCount > 0) {
+        worldRef.current.resetTiming()
+        const diag = worldRef.current.getDiagnostics()
+        setDynamicBodyCount(diag.dynamicBodyCount)
+        setHasDynamicBodies(diag.dynamicBodyCount > 0)
+        updateTelemetryText(performance.now(), true)
+        onOverlayNeedsDrawRef.current()
+      }
+
+      return spawnedCount
+    },
+    [updateTelemetryText],
+  )
+
   const clearStagePhysics = useCallback(() => {
     const world = worldRef.current
     if (!world || world.isDisposed()) return
@@ -204,6 +237,7 @@ export function useStagePhysics({
     stepPhysicsAt,
     getPhysicsBodies,
     dropStageBall,
+    dropStrokesToStage,
     clearStagePhysics,
     dynamicBodyCount,
     physicsStatsRef,

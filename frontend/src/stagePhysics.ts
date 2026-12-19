@@ -1,4 +1,10 @@
 import Matter from 'matter-js'
+import {
+  createNormalizedStrokeCompoundBody,
+  type CompoundSubPart,
+  type OpenStrokeCompoundOptions,
+} from './strokePhysicsBody'
+import type { StrokePath } from './strokeRenderer'
 import { getContainedVideoRect, type Point2D, type Size2D } from './videoGeometry'
 
 export const FIXED_TIMESTEP_MS = 1000 / 60
@@ -18,9 +24,7 @@ export interface FixedTimestepStepResult {
   wasCapped: boolean
 }
 
-export interface PhysicsBodyRenderSnapshot {
-  id: number
-  label: string
+export interface PhysicsBodyPartSnapshot {
   kind: 'circle' | 'rectangle'
   x: number
   y: number
@@ -28,6 +32,19 @@ export interface PhysicsBodyRenderSnapshot {
   radius?: number
   width?: number
   height?: number
+}
+
+export interface PhysicsBodyRenderSnapshot {
+  id: number
+  label: string
+  kind: 'circle' | 'rectangle' | 'compound'
+  x: number
+  y: number
+  angle: number
+  radius?: number
+  width?: number
+  height?: number
+  parts?: PhysicsBodyPartSnapshot[]
   fillColor: string
   strokeColor: string
   isStatic: boolean
@@ -55,11 +72,12 @@ export interface SpawnBallOptions {
 
 interface TrackedBodyMeta {
   id: number
-  kind: 'circle' | 'rectangle'
+  kind: 'circle' | 'rectangle' | 'compound'
   body: Matter.Body
   radius?: number
   width?: number
   height?: number
+  parts?: readonly CompoundSubPart[]
   fillColor: string
   strokeColor: string
 }
@@ -312,6 +330,76 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
     }
   }
 
+  const toRenderSnapshot = (meta: TrackedBodyMeta): PhysicsBodyRenderSnapshot => {
+    if (meta.kind === 'compound' && meta.parts) {
+      return {
+        id: meta.id,
+        label: meta.body.label,
+        kind: 'compound',
+        x: meta.body.position.x,
+        y: meta.body.position.y,
+        angle: meta.body.angle,
+        parts: meta.parts.map((part) => ({
+          kind: part.kind,
+          x: part.body.position.x,
+          y: part.body.position.y,
+          angle: part.body.angle,
+          radius: part.radius,
+          width: part.width,
+          height: part.height,
+        })),
+        fillColor: meta.fillColor,
+        strokeColor: meta.strokeColor,
+        isStatic: meta.body.isStatic,
+      }
+    }
+
+    return {
+      id: meta.id,
+      label: meta.body.label,
+      kind: meta.kind,
+      x: meta.body.position.x,
+      y: meta.body.position.y,
+      angle: meta.body.angle,
+      radius: meta.radius,
+      width: meta.width,
+      height: meta.height,
+      fillColor: meta.fillColor,
+      strokeColor: meta.strokeColor,
+      isStatic: meta.body.isStatic,
+    }
+  }
+
+  const spawnStrokeBody = (
+    normalizedStroke: StrokePath,
+    options: OpenStrokeCompoundOptions = {},
+  ): PhysicsBodyRenderSnapshot | null => {
+    if (disposed) {
+      return null
+    }
+
+    const compound = createNormalizedStrokeCompoundBody(
+      normalizedStroke,
+      stageSize,
+      options,
+    )
+    if (!compound) {
+      return null
+    }
+
+    const meta: TrackedBodyMeta = {
+      id: compound.body.id,
+      kind: 'compound',
+      body: compound.body,
+      parts: compound.parts,
+      fillColor: compound.color,
+      strokeColor: compound.color,
+    }
+    registerBody(meta)
+
+    return toRenderSnapshot(meta)
+  }
+
   const stepAtTimestamp = (nowMs: number): boolean => {
     if (disposed) {
       return false
@@ -392,20 +480,7 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
 
     const snapshots: PhysicsBodyRenderSnapshot[] = []
     for (const meta of trackedBodies.values()) {
-      snapshots.push({
-        id: meta.id,
-        label: meta.body.label,
-        kind: meta.kind,
-        x: meta.body.position.x,
-        y: meta.body.position.y,
-        angle: meta.body.angle,
-        radius: meta.radius,
-        width: meta.width,
-        height: meta.height,
-        fillColor: meta.fillColor,
-        strokeColor: meta.strokeColor,
-        isStatic: meta.body.isStatic,
-      })
+      snapshots.push(toRenderSnapshot(meta))
     }
     return snapshots
   }
@@ -487,6 +562,7 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
 
   return {
     spawnBall,
+    spawnStrokeBody,
     stepAtTimestamp,
     resetTiming,
     rebuildForResize,
@@ -504,6 +580,30 @@ export function renderPhysicsBodies(
   bodies: readonly PhysicsBodyRenderSnapshot[],
 ): void {
   for (const body of bodies) {
+    if (body.kind === 'compound' && body.parts) {
+      ctx.fillStyle = body.fillColor
+      for (const part of body.parts) {
+        ctx.save()
+        ctx.translate(part.x, part.y)
+        ctx.rotate(part.angle)
+
+        if (part.kind === 'circle' && part.radius !== undefined) {
+          ctx.beginPath()
+          ctx.arc(0, 0, part.radius, 0, Math.PI * 2)
+          ctx.fill()
+        } else if (
+          part.kind === 'rectangle' &&
+          part.width !== undefined &&
+          part.height !== undefined
+        ) {
+          ctx.fillRect(-part.width / 2, -part.height / 2, part.width, part.height)
+        }
+
+        ctx.restore()
+      }
+      continue
+    }
+
     ctx.save()
     ctx.translate(body.x, body.y)
     ctx.rotate(body.angle)
