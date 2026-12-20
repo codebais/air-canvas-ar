@@ -137,6 +137,27 @@ describe('computeSegmentSpec & createOpenStrokeCompoundBody', () => {
     expect(compound?.segments[0].length).toBe(400)
     expect(compound?.segments[0].midpoint).toEqual({ x: 400, y: 100 })
   })
+
+  it('simplifies dense near-collinear points before building compound segments', () => {
+    const densePoints = Array.from({ length: 41 }, (_, i) => ({
+      x: 50 + i * 10,
+      y: 120 + (i % 2 === 0 ? 0.5 : -0.5),
+    }))
+
+    const simplifiedCompound = createOpenStrokeCompoundBody({
+      id: 'dense-line',
+      color: '#14b8a6',
+      width: 10,
+      points: densePoints,
+    })
+
+    expect(simplifiedCompound).not.toBeNull()
+    expect(simplifiedCompound?.rawVertexCount).toBe(41)
+    expect(simplifiedCompound?.simplifiedVertexCount).toBe(2)
+    expect(simplifiedCompound?.segments).toHaveLength(1)
+    expect(simplifiedCompound?.segments[0].start).toEqual({ x: 50, y: 120.5 })
+    expect(simplifiedCompound?.segments[0].end).toEqual({ x: 450, y: 120.5 })
+  })
 })
 
 describe('degenerate segment handling', () => {

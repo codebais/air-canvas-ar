@@ -1,5 +1,9 @@
 import Matter from 'matter-js'
 import {
+  computeBrushSimplificationTolerance,
+  simplifyPolylineRdp,
+} from './pathSimplifier'
+import {
   clampStrokeWidth,
   filterFinitePoints,
   sanitizeStrokeColor,
@@ -22,6 +26,9 @@ export interface StrokeSegmentSpec {
 export interface OpenStrokeCompoundOptions {
   includeCaps?: boolean
   minSegmentLengthPx?: number
+  simplify?: boolean
+  simplificationTolerancePx?: number
+  maxSimplifyInputPoints?: number
   restitution?: number
   friction?: number
   frictionAir?: number
@@ -43,6 +50,9 @@ export interface OpenStrokeCompoundBody {
   segments: readonly StrokeSegmentSpec[]
   parts: readonly CompoundSubPart[]
   capCount: number
+  rawVertexCount: number
+  simplifiedVertexCount: number
+  tolerancePx: number
 }
 
 function isFinitePoint(point: Point2D): boolean {
@@ -128,9 +138,35 @@ export function createOpenStrokeCompoundBody(
   const includeCaps = options.includeCaps ?? true
   const minSegmentLengthPx =
     options.minSegmentLengthPx ?? MIN_SEGMENT_LENGTH_PX
+  const shouldSimplify = options.simplify ?? true
+
+  let candidatePoints: readonly Point2D[]
+  let rawVertexCount: number
+  let simplifiedVertexCount: number
+  let tolerancePx: number
+
+  if (shouldSimplify) {
+    const simplified = simplifyPolylineRdp(pixelStroke.points, {
+      brushWidth: width,
+      tolerancePx:
+        options.simplificationTolerancePx ??
+        computeBrushSimplificationTolerance(width),
+      maxInputPoints: options.maxSimplifyInputPoints,
+    })
+    candidatePoints = simplified.points
+    rawVertexCount = simplified.beforeCount
+    simplifiedVertexCount = simplified.afterCount
+    tolerancePx = simplified.tolerancePx
+  } else {
+    const filtered = filterFinitePoints(pixelStroke.points)
+    candidatePoints = filtered
+    rawVertexCount = filtered.length
+    simplifiedVertexCount = filtered.length
+    tolerancePx = 0
+  }
 
   const segments = extractValidStrokeSegments(
-    pixelStroke.points,
+    candidatePoints,
     width,
     minSegmentLengthPx,
   )
@@ -206,6 +242,9 @@ export function createOpenStrokeCompoundBody(
     segments,
     parts,
     capCount,
+    rawVertexCount,
+    simplifiedVertexCount,
+    tolerancePx,
   }
 }
 

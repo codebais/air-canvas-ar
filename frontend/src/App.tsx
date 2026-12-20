@@ -313,10 +313,11 @@ function App() {
   }
 
   const handleDropStrokes = () => {
-    const count = dropStrokesToStage(completedStrokes)
+    const { spawnedCount, verticesBefore, verticesAfter } =
+      dropStrokesToStage(completedStrokes)
     setStudioStatus(
-      count > 0
-        ? `Dropped ${count} stroke ${count === 1 ? 'body' : 'bodies'} into stage physics`
+      spawnedCount > 0
+        ? `Dropped ${spawnedCount} stroke ${spawnedCount === 1 ? 'body' : 'bodies'} (vertices: ${verticesBefore} -> ${verticesAfter})`
         : 'Draw a multi-point stroke first to drop into physics',
     )
   }

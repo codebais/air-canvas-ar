@@ -45,6 +45,8 @@ export interface PhysicsBodyRenderSnapshot {
   width?: number
   height?: number
   parts?: PhysicsBodyPartSnapshot[]
+  rawVertexCount?: number
+  simplifiedVertexCount?: number
   fillColor: string
   strokeColor: string
   isStatic: boolean
@@ -78,6 +80,8 @@ interface TrackedBodyMeta {
   width?: number
   height?: number
   parts?: readonly CompoundSubPart[]
+  rawVertexCount?: number
+  simplifiedVertexCount?: number
   fillColor: string
   strokeColor: string
 }
@@ -348,6 +352,8 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
           width: part.width,
           height: part.height,
         })),
+        rawVertexCount: meta.rawVertexCount,
+        simplifiedVertexCount: meta.simplifiedVertexCount,
         fillColor: meta.fillColor,
         strokeColor: meta.strokeColor,
         isStatic: meta.body.isStatic,
@@ -392,6 +398,8 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
       kind: 'compound',
       body: compound.body,
       parts: compound.parts,
+      rawVertexCount: compound.rawVertexCount,
+      simplifiedVertexCount: compound.simplifiedVertexCount,
       fillColor: compound.color,
       strokeColor: compound.color,
     }

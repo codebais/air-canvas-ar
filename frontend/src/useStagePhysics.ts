@@ -191,10 +191,12 @@ export function useStagePhysics({
   }, [updateTelemetryText])
 
   const dropStrokesToStage = useCallback(
-    (strokes: readonly StrokePath[]): number => {
+    (
+      strokes: readonly StrokePath[],
+    ): { spawnedCount: number; verticesBefore: number; verticesAfter: number } => {
       const currentStage = stageSizeRef.current
       if (currentStage.width <= 0 || currentStage.height <= 0) {
-        return 0
+        return { spawnedCount: 0, verticesBefore: 0, verticesAfter: 0 }
       }
 
       if (!worldRef.current || worldRef.current.isDisposed()) {
@@ -202,9 +204,14 @@ export function useStagePhysics({
       }
 
       let spawnedCount = 0
+      let verticesBefore = 0
+      let verticesAfter = 0
       for (const stroke of strokes) {
-        if (worldRef.current.spawnStrokeBody(stroke)) {
+        const snapshot = worldRef.current.spawnStrokeBody(stroke)
+        if (snapshot) {
           spawnedCount += 1
+          verticesBefore += snapshot.rawVertexCount ?? stroke.points.length
+          verticesAfter += snapshot.simplifiedVertexCount ?? stroke.points.length
         }
       }
 
@@ -217,7 +224,7 @@ export function useStagePhysics({
         onOverlayNeedsDrawRef.current()
       }
 
-      return spawnedCount
+      return { spawnedCount, verticesBefore, verticesAfter }
     },
     [updateTelemetryText],
   )
