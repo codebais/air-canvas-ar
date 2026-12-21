@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_SEGMENTS_PER_COMPOUND,
   MIN_SEGMENT_LENGTH_PX,
   computeSegmentSpec,
   createNormalizedStrokeCompoundBody,
@@ -309,5 +310,41 @@ describe('degenerate segment handling', () => {
         { width: 800, height: 400 },
       ),
     ).toBeNull()
+  })
+
+  it('caps segment count per compound stroke while preserving endpoints', () => {
+    // 140 sharp zigzag vertices that cannot simplify below tolerance
+    const sharpZigzag = Array.from({ length: 140 }, (_, i) => ({
+      x: 20 + i * 5,
+      y: i % 2 === 0 ? 80 : 180,
+    }))
+
+    const boundedDefault = createOpenStrokeCompoundBody({
+      id: 'huge-zigzag',
+      color: '#14b8a6',
+      width: 10,
+      points: sharpZigzag,
+    })
+
+    expect(boundedDefault).not.toBeNull()
+    expect(boundedDefault!.segments.length).toBeLessThanOrEqual(
+      MAX_SEGMENTS_PER_COMPOUND,
+    )
+    expect(boundedDefault!.segments[0].start).toEqual(sharpZigzag[0])
+    expect(
+      boundedDefault!.segments[boundedDefault!.segments.length - 1].end,
+    ).toEqual(sharpZigzag[sharpZigzag.length - 1])
+
+    const customBounded = createOpenStrokeCompoundBody(
+      {
+        id: 'custom-zigzag',
+        color: '#f97316',
+        width: 10,
+        points: sharpZigzag,
+      },
+      { maxSegments: 8, simplify: false, includeCaps: false },
+    )
+    expect(customBounded?.segments).toHaveLength(8)
+    expect(customBounded?.parts).toHaveLength(8)
   })
 })

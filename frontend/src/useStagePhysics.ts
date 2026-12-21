@@ -56,7 +56,7 @@ export function useStagePhysics({
       el.textContent =
         diag.dynamicBodyCount === 0
           ? 'Stage physics: idle'
-          : `Stage physics: ${diag.dynamicBodyCount} body(ies) | Substeps: ${diag.totalSubsteps} | Delta caps: ${diag.cappedFrameCount}`
+          : `Stage physics: ${diag.dynamicBodyCount}/${diag.maxDynamicBodies} body(ies) | Parts: ${diag.dynamicPartCount}/${diag.maxWorldParts} | Substeps: ${diag.totalSubsteps}`
     },
     [],
   )

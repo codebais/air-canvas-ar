@@ -207,3 +207,84 @@ describe('initial world alignment, collision filters, and clear cleanup', () => 
     world.dispose()
   })
 })
+
+describe('bounded world object and part growth', () => {
+  it('evicts oldest dynamic bodies FIFO when maxDynamicBodies is reached while keeping walls intact', () => {
+    const world = createStagePhysicsWorld(
+      { width: 800, height: 450 },
+      { maxDynamicBodies: 3, maxWorldParts: 50 },
+    )
+
+    for (let i = 1; i <= 5; i += 1) {
+      world.spawnStrokeBody({
+        id: `stroke-${i}`,
+        color: '#3b82f6',
+        width: 10,
+        points: [
+          { x: 0.2, y: 0.1 * i },
+          { x: 0.4, y: 0.1 * i },
+        ],
+      })
+    }
+
+    const diag = world.getDiagnostics()
+    expect(diag.dynamicBodyCount).toBe(3)
+    expect(diag.evictedBodyCount).toBe(2)
+    expect(diag.staticBodyCount).toBe(4)
+    // Only the 3 newest strokes remain
+    expect(world.getTrackedStrokeIds()).toEqual([
+      'stroke-3',
+      'stroke-4',
+      'stroke-5',
+    ])
+
+    world.dispose()
+  })
+
+  it('evicts oldest bodies to stay within maxWorldParts budget and rejects oversized bodies cleanly', () => {
+    const world = createStagePhysicsWorld(
+      { width: 800, height: 450 },
+      { maxDynamicBodies: 20, maxWorldParts: 10 },
+    )
+
+    // An L-stroke with caps creates 2 rectangles + 3 caps = 5 parts
+    const spawnL = (id: string) =>
+      world.spawnStrokeBody({
+        id,
+        color: '#ec4899',
+        width: 10,
+        points: [
+          { x: 0.2, y: 0.2 },
+          { x: 0.2, y: 0.4 },
+          { x: 0.4, y: 0.4 },
+        ],
+      })
+
+    expect(spawnL('l-1')).not.toBeNull()
+    expect(spawnL('l-2')).not.toBeNull()
+    expect(world.getDiagnostics().dynamicPartCount).toBe(10)
+
+    // Spawning a 3rd L-stroke (5 parts) must evict l-1 so total parts remain <= 10
+    expect(spawnL('l-3')).not.toBeNull()
+    expect(world.getDiagnostics().dynamicPartCount).toBe(10)
+    expect(world.getTrackedStrokeIds()).toEqual(['l-2', 'l-3'])
+    expect(world.getDiagnostics().evictedBodyCount).toBe(1)
+
+    // A massive stroke exceeding the total world part cap (10) is safely rejected without breaking world
+    const tooManyPartsZigzag = Array.from({ length: 12 }, (_, i) => ({
+      x: 0.1 + i * 0.06,
+      y: i % 2 === 0 ? 0.2 : 0.6,
+    }))
+    const rejected = world.spawnStrokeBody({
+      id: 'oversized',
+      color: '#14b8a6',
+      width: 10,
+      points: tooManyPartsZigzag,
+    })
+
+    expect(rejected).toBeNull()
+    expect(world.getTrackedStrokeIds()).toEqual(['l-2', 'l-3'])
+
+    world.dispose()
+  })
+})

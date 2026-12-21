@@ -1,5 +1,6 @@
 import Matter from 'matter-js'
 import {
+  capPointsPreservingEndpoints,
   computeBrushSimplificationTolerance,
   simplifyPolylineRdp,
 } from './pathSimplifier'
@@ -13,6 +14,7 @@ import {
 import type { Point2D, Size2D } from './videoGeometry'
 
 export const MIN_SEGMENT_LENGTH_PX = 1
+export const MAX_SEGMENTS_PER_COMPOUND = 64
 
 export interface StrokeSegmentSpec {
   start: Point2D
@@ -26,6 +28,7 @@ export interface StrokeSegmentSpec {
 export interface OpenStrokeCompoundOptions {
   includeCaps?: boolean
   minSegmentLengthPx?: number
+  maxSegments?: number
   simplify?: boolean
   simplificationTolerancePx?: number
   maxSimplifyInputPoints?: number
@@ -138,6 +141,12 @@ export function createOpenStrokeCompoundBody(
   const includeCaps = options.includeCaps ?? true
   const minSegmentLengthPx =
     options.minSegmentLengthPx ?? MIN_SEGMENT_LENGTH_PX
+  const maxSegments =
+    options.maxSegments !== undefined &&
+    Number.isFinite(options.maxSegments) &&
+    options.maxSegments >= 1
+      ? Math.floor(options.maxSegments)
+      : MAX_SEGMENTS_PER_COMPOUND
   const shouldSimplify = options.simplify ?? true
 
   let candidatePoints: readonly Point2D[]
@@ -165,11 +174,23 @@ export function createOpenStrokeCompoundBody(
     tolerancePx = 0
   }
 
-  const segments = extractValidStrokeSegments(
+  // Bound per-stroke vertex count before Matter body construction so dense zigzags stay fast.
+  if (candidatePoints.length > maxSegments + 1) {
+    candidatePoints = capPointsPreservingEndpoints(
+      candidatePoints,
+      maxSegments + 1,
+    ).points
+  }
+
+  const extractedSegments = extractValidStrokeSegments(
     candidatePoints,
     width,
     minSegmentLengthPx,
   )
+  const segments =
+    extractedSegments.length > maxSegments
+      ? extractedSegments.slice(0, maxSegments)
+      : extractedSegments
   if (segments.length === 0) {
     return null
   }

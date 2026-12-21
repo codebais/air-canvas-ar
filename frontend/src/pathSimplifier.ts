@@ -77,7 +77,7 @@ export function pointToSegmentDistance(
   return Math.hypot(point.x - closestX, point.y - closestY)
 }
 
-function capPointsPreservingEndpoints(
+export function capPointsPreservingEndpoints(
   points: readonly Point2D[],
   maxPoints: number,
 ): { points: Point2D[]; wasBounded: boolean } {

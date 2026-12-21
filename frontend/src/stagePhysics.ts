@@ -16,6 +16,13 @@ export const DEFAULT_STAGE_BALL_RADIUS = 20
 export const STAGE_BOUNDARY_THICKNESS = 48
 export const STAGE_BOUNDARY_INSET = 6
 export const STAGE_RESIZE_POLICY = 'rebuild-and-reset' as const
+export const DEFAULT_MAX_DYNAMIC_BODIES = 30
+export const DEFAULT_MAX_WORLD_PARTS = 400
+
+export interface StageWorldOptions {
+  maxDynamicBodies?: number
+  maxWorldParts?: number
+}
 
 export const PHYSICS_COLLISION_CATEGORY = {
   BOUNDARY: 0x0001,
@@ -77,7 +84,11 @@ export interface PhysicsBodyRenderSnapshot {
 export interface StagePhysicsDiagnostics {
   bodyCount: number
   dynamicBodyCount: number
+  dynamicPartCount: number
   staticBodyCount: number
+  maxDynamicBodies: number
+  maxWorldParts: number
+  evictedBodyCount: number
   totalSubsteps: number
   cappedFrameCount: number
   resizeCount: number
@@ -206,11 +217,28 @@ export function getVideoAlignedSpawnPoint(
   }
 }
 
-export function createStagePhysicsWorld(initialStageSize: Size2D) {
+export function createStagePhysicsWorld(
+  initialStageSize: Size2D,
+  worldOptions: StageWorldOptions = {},
+) {
   let stageSize: Size2D = {
     width: Math.max(1, Math.round(initialStageSize.width)),
     height: Math.max(1, Math.round(initialStageSize.height)),
   }
+
+  const maxDynamicBodies =
+    worldOptions.maxDynamicBodies !== undefined &&
+    Number.isFinite(worldOptions.maxDynamicBodies) &&
+    worldOptions.maxDynamicBodies >= 1
+      ? Math.floor(worldOptions.maxDynamicBodies)
+      : DEFAULT_MAX_DYNAMIC_BODIES
+
+  const maxWorldParts =
+    worldOptions.maxWorldParts !== undefined &&
+    Number.isFinite(worldOptions.maxWorldParts) &&
+    worldOptions.maxWorldParts >= 1
+      ? Math.floor(worldOptions.maxWorldParts)
+      : DEFAULT_MAX_WORLD_PARTS
 
   let engine = Matter.Engine.create({
     gravity: { x: 0, y: DEFAULT_STAGE_GRAVITY_Y },
@@ -221,9 +249,59 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
   let accumulatorMs = 0
   let totalSubsteps = 0
   let cappedFrameCount = 0
+  let evictedBodyCount = 0
   let resizeCount = 0
   let lastFrameDeltaMs = 0
   let disposed = false
+
+  const countMetaParts = (meta: TrackedBodyMeta): number => {
+    if (meta.kind === 'compound' && meta.parts) {
+      return meta.parts.length
+    }
+    return 1
+  }
+
+  const ensureDynamicCapacity = (incomingPartCount: number): boolean => {
+    if (incomingPartCount > maxWorldParts) {
+      return false
+    }
+
+    let dynamicCount = 0
+    let dynamicParts = 0
+    for (const meta of trackedBodies.values()) {
+      if (!meta.body.isStatic) {
+        dynamicCount += 1
+        dynamicParts += countMetaParts(meta)
+      }
+    }
+
+    // Evict oldest dynamic objects FIFO until both body count and total parts fit.
+    while (
+      dynamicCount >= maxDynamicBodies ||
+      dynamicParts + incomingPartCount > maxWorldParts
+    ) {
+      let oldestEntry: [number, TrackedBodyMeta] | null = null
+      for (const entry of trackedBodies.entries()) {
+        if (!entry[1].body.isStatic) {
+          oldestEntry = entry
+          break
+        }
+      }
+
+      if (!oldestEntry) {
+        return false
+      }
+
+      const [oldestId, oldestMeta] = oldestEntry
+      Matter.Composite.remove(engine.world, oldestMeta.body)
+      trackedBodies.delete(oldestId)
+      dynamicCount -= 1
+      dynamicParts -= countMetaParts(oldestMeta)
+      evictedBodyCount += 1
+    }
+
+    return true
+  }
 
   const registerBody = (meta: TrackedBodyMeta): void => {
     trackedBodies.set(meta.id, meta)
@@ -323,6 +401,10 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
     }
 
     if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
+      return null
+    }
+
+    if (!ensureDynamicCapacity(1)) {
       return null
     }
 
@@ -449,6 +531,12 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
       options,
     )
     if (!built) {
+      return null
+    }
+
+    const incomingPartCount =
+      built.kind === 'compound' ? built.compound.parts.length : 1
+    if (!ensureDynamicCapacity(incomingPartCount)) {
       return null
     }
 
@@ -588,19 +676,25 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
 
   const getDiagnostics = (): StagePhysicsDiagnostics => {
     let dynamicBodyCount = 0
+    let dynamicPartCount = 0
     let staticBodyCount = 0
     for (const meta of trackedBodies.values()) {
       if (meta.body.isStatic) {
         staticBodyCount += 1
       } else {
         dynamicBodyCount += 1
+        dynamicPartCount += countMetaParts(meta)
       }
     }
 
     return {
       bodyCount: engine.world.bodies.length,
       dynamicBodyCount,
+      dynamicPartCount,
       staticBodyCount,
+      maxDynamicBodies,
+      maxWorldParts,
+      evictedBodyCount,
       totalSubsteps,
       cappedFrameCount,
       resizeCount,
@@ -645,6 +739,7 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
     resetTiming()
     totalSubsteps = 0
     cappedFrameCount = 0
+    evictedBodyCount = 0
     resizeCount += 1
 
     return true
