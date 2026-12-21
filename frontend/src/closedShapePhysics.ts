@@ -320,19 +320,7 @@ export function analyzeClosedStrokeShape(
   const winding: PolygonWinding =
     signedArea > 0 ? 'cw' : signedArea < 0 ? 'ccw' : 'none'
 
-  if (absArea < minAreaPx2) {
-    return {
-      isClosed: true,
-      classification: 'degenerate-fallback',
-      ring,
-      signedArea,
-      absArea,
-      winding,
-      isConvex: false,
-      hasSelfIntersection: false,
-    }
-  }
-
+  // Check edge crossings before area cutoff so symmetric figure-8 loops report self-intersection.
   const selfIntersects = hasPolygonSelfIntersection(ring)
   if (selfIntersects) {
     return {
@@ -344,6 +332,19 @@ export function analyzeClosedStrokeShape(
       winding,
       isConvex: false,
       hasSelfIntersection: true,
+    }
+  }
+
+  if (absArea < minAreaPx2) {
+    return {
+      isClosed: true,
+      classification: 'degenerate-fallback',
+      ring,
+      signedArea,
+      absArea,
+      winding,
+      isConvex: false,
+      hasSelfIntersection: false,
     }
   }
 

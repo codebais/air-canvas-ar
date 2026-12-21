@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  MAX_POLYGON_VERTICES,
   analyzeClosedStrokeShape,
   computeClosureTolerancePx,
   computePolygonSignedArea,
   createNormalizedStrokePhysicsBody,
   createStrokePhysicsBody,
+  hasPolygonSelfIntersection,
   isPolygonConvex,
 } from './closedShapePhysics'
-import { createStagePhysicsWorld } from './stagePhysics'
+import { createStagePhysicsWorld, renderPhysicsBodies } from './stagePhysics'
 
 describe('polygon winding, area, and closure detection', () => {
   it('computes signed area and CW vs CCW winding via the shoelace formula', () => {
@@ -155,5 +157,224 @@ describe('createStrokePhysicsBody & closed polygon behavior', () => {
     expect(Number.isFinite(fallen.angle)).toBe(true)
 
     world.dispose()
+  })
+})
+
+describe('invalid, self-intersecting, and complex shape fallbacks', () => {
+  it('detects bowtie / figure-8 self-intersections and falls back safely without crashing', () => {
+    const bowtie = [
+      { x: 100, y: 100 },
+      { x: 220, y: 220 },
+      { x: 220, y: 100 },
+      { x: 100, y: 220 },
+      { x: 100, y: 100 },
+    ]
+
+    expect(hasPolygonSelfIntersection(bowtie.slice(0, 4))).toBe(true)
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const world = createStagePhysicsWorld({ width: 800, height: 450 })
+      const built = createStrokePhysicsBody({
+        id: 'figure-8',
+        color: '#f97316',
+        width: 10,
+        points: bowtie,
+      })
+
+      expect(built).not.toBeNull()
+      expect(built?.analysis.classification).toBe('self-intersecting-fallback')
+      expect(built?.analysis.hasSelfIntersection).toBe(true)
+      expect(built?.kind).toBe('compound')
+
+      const worldBody = world.spawnStrokeBody({
+        id: 'figure-8-norm',
+        color: '#f97316',
+        width: 10,
+        points: bowtie.map((p) => ({ x: p.x / 800, y: p.y / 450 })),
+      })
+      expect(worldBody?.kind).toBe('compound')
+
+      // Stepping Matter engine with fallback bowtie never throws or produces NaNs
+      world.stepAtTimestamp(0)
+      world.stepAtTimestamp(17)
+      world.stepAtTimestamp(34)
+
+      const stepped = world
+        .getRenderBodies()
+        .find((body) => body.kind === 'compound')!
+      expect(Number.isFinite(stepped.x)).toBe(true)
+      expect(Number.isFinite(stepped.y)).toBe(true)
+      expect(warnSpy).not.toHaveBeenCalled()
+      world.dispose()
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('falls back to compound body for open strokes and never crashes engine', () => {
+    const openZigzag = createStrokePhysicsBody({
+      id: 'open-zigzag',
+      color: '#14b8a6',
+      width: 12,
+      points: [
+        { x: 100, y: 100 },
+        { x: 200, y: 180 },
+        { x: 300, y: 100 },
+      ],
+    })
+
+    expect(openZigzag).not.toBeNull()
+    expect(openZigzag?.analysis.isClosed).toBe(false)
+    expect(openZigzag?.analysis.classification).toBe('open-stroke')
+    expect(openZigzag?.kind).toBe('compound')
+  })
+
+  it('rejects near-zero-area closed slivers and excessive vertex polygons cleanly', () => {
+    // Almost-flat closed triangle (area ~ 50px^2 < 100px^2 minimum)
+    const thinSliver = createStrokePhysicsBody({
+      id: 'sliver',
+      color: '#3b82f6',
+      width: 8,
+      points: [
+        { x: 100, y: 100 },
+        { x: 200, y: 100 },
+        { x: 150, y: 101 },
+        { x: 100, y: 100 },
+      ],
+    })
+    expect(thinSliver).not.toBeNull()
+    expect(thinSliver?.analysis.classification).toBe('degenerate-fallback')
+    expect(thinSliver?.kind).toBe('compound')
+
+    // Convex ring exceeding MAX_POLYGON_VERTICES falls back to compound safely
+    const vertexCount = MAX_POLYGON_VERTICES + 8
+    const manySidedCircle = Array.from({ length: vertexCount + 1 }, (_, i) => {
+      const angle = ((i % vertexCount) / vertexCount) * Math.PI * 2
+      return {
+        x: 300 + Math.cos(angle) * 120,
+        y: 250 + Math.sin(angle) * 120,
+      }
+    })
+
+    const tooComplex = createStrokePhysicsBody(
+      {
+        id: 'many-verts',
+        color: '#ec4899',
+        width: 8,
+        points: manySidedCircle,
+      },
+      { simplificationTolerancePx: 0 },
+    )
+    expect(tooComplex).not.toBeNull()
+    expect(tooComplex?.analysis.classification).toBe('degenerate-fallback')
+    expect(tooComplex?.kind).toBe('compound')
+  })
+
+  it('handles empty, single-point, zero-length, and NaN loops without crashing', () => {
+    expect(
+      createStrokePhysicsBody({
+        id: 'empty',
+        color: '#14b8a6',
+        width: 10,
+        points: [],
+      }),
+    ).toBeNull()
+
+    expect(
+      createStrokePhysicsBody({
+        id: 'single',
+        color: '#14b8a6',
+        width: 10,
+        points: [{ x: 100, y: 100 }],
+      }),
+    ).toBeNull()
+
+    expect(
+      createStrokePhysicsBody({
+        id: 'all-nan',
+        color: '#14b8a6',
+        width: 10,
+        points: [
+          { x: Number.NaN, y: 100 },
+          { x: 200, y: Number.POSITIVE_INFINITY },
+          { x: 150, y: Number.NaN },
+        ],
+      }),
+    ).toBeNull()
+
+    expect(
+      createNormalizedStrokePhysicsBody(
+        {
+          id: 'bad-stage',
+          color: '#14b8a6',
+          width: 10,
+          points: [
+            { x: 0.2, y: 0.2 },
+            { x: 0.8, y: 0.2 },
+            { x: 0.5, y: 0.8 },
+          ],
+        },
+        { width: 0, height: 400 },
+      ),
+    ).toBeNull()
+  })
+
+  it('renders polygon physics snapshots with Canvas 2D transforms and closed path calls', () => {
+    const calls: string[] = []
+    const mockCtx = {
+      save: () => calls.push('save'),
+      restore: () => calls.push('restore'),
+      translate: (x: number, y: number) => calls.push(`translate:${x},${y}`),
+      rotate: (angle: number) => calls.push(`rotate:${angle.toFixed(2)}`),
+      beginPath: () => calls.push('beginPath'),
+      moveTo: (x: number, y: number) => calls.push(`moveTo:${x},${y}`),
+      lineTo: (x: number, y: number) => calls.push(`lineTo:${x},${y}`),
+      closePath: () => calls.push('closePath'),
+      fill: () => calls.push('fill'),
+      stroke: () => calls.push('stroke'),
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      globalAlpha: 1,
+    } as unknown as CanvasRenderingContext2D
+
+    renderPhysicsBodies(mockCtx, [
+      {
+        id: 1,
+        label: 'stroke-polygon-tri',
+        kind: 'polygon',
+        x: 200,
+        y: 150,
+        angle: 0.25,
+        strokeWidth: 8,
+        localVertices: [
+          { x: -40, y: -30 },
+          { x: 40, y: -30 },
+          { x: 0, y: 60 },
+        ],
+        fillColor: '#14b8a6',
+        strokeColor: '#14b8a6',
+        isStatic: false,
+      },
+    ])
+
+    expect(calls).toEqual([
+      'save',
+      'translate:200,150',
+      'rotate:0.25',
+      'beginPath',
+      'moveTo:-40,-30',
+      'lineTo:40,-30',
+      'lineTo:0,60',
+      'closePath',
+      'save',
+      'fill',
+      'restore',
+      'stroke',
+      'restore',
+    ])
   })
 })
