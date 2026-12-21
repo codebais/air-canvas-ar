@@ -6,6 +6,7 @@ import {
   getVideoAlignedSpawnPoint,
   type PhysicsBodyRenderSnapshot,
 } from './stagePhysics'
+import { transferExistingStrokesToPhysics } from './strokeOwnership'
 import type { StrokePath } from './strokeRenderer'
 import type { Size2D } from './videoGeometry'
 
@@ -190,60 +191,93 @@ export function useStagePhysics({
     onOverlayNeedsDrawRef.current()
   }, [updateTelemetryText])
 
-  const dropStrokesToStage = useCallback(
-    (
-      strokes: readonly StrokePath[],
-    ): { spawnedCount: number; verticesBefore: number; verticesAfter: number } => {
+  const spawnStrokeToStage = useCallback(
+    (stroke: StrokePath): PhysicsBodyRenderSnapshot | null => {
       const currentStage = stageSizeRef.current
       if (currentStage.width <= 0 || currentStage.height <= 0) {
-        return { spawnedCount: 0, verticesBefore: 0, verticesAfter: 0 }
+        return null
       }
 
       if (!worldRef.current || worldRef.current.isDisposed()) {
         worldRef.current = createStagePhysicsWorld(currentStage)
       }
 
-      let spawnedCount = 0
-      let verticesBefore = 0
-      let verticesAfter = 0
-      for (const stroke of strokes) {
-        const snapshot = worldRef.current.spawnStrokeBody(stroke)
-        if (snapshot) {
-          spawnedCount += 1
-          verticesBefore += snapshot.rawVertexCount ?? stroke.points.length
-          verticesAfter += snapshot.simplifiedVertexCount ?? stroke.points.length
+      const snapshot = worldRef.current.spawnStrokeBody(stroke)
+      if (!snapshot) {
+        return null
+      }
+
+      worldRef.current.resetTiming()
+      const diag = worldRef.current.getDiagnostics()
+      setDynamicBodyCount(diag.dynamicBodyCount)
+      setHasDynamicBodies(diag.dynamicBodyCount > 0)
+      updateTelemetryText(performance.now(), true)
+      onOverlayNeedsDrawRef.current()
+      return snapshot
+    },
+    [updateTelemetryText],
+  )
+
+  const dropStrokesToStage = useCallback(
+    (strokes: readonly StrokePath[]) => {
+      const currentStage = stageSizeRef.current
+      if (currentStage.width <= 0 || currentStage.height <= 0) {
+        return {
+          spawnedStrokeIds: [] as string[],
+          spawnedCount: 0,
+          verticesBefore: 0,
+          verticesAfter: 0,
         }
       }
 
-      if (spawnedCount > 0) {
-        worldRef.current.resetTiming()
-        const diag = worldRef.current.getDiagnostics()
+      if (!worldRef.current || worldRef.current.isDisposed()) {
+        worldRef.current = createStagePhysicsWorld(currentStage)
+      }
+
+      const world = worldRef.current
+      const transferred = transferExistingStrokesToPhysics(strokes, (stroke) =>
+        world.spawnStrokeBody(stroke),
+      )
+
+      if (transferred.spawnedBodies.length > 0) {
+        world.resetTiming()
+        const diag = world.getDiagnostics()
         setDynamicBodyCount(diag.dynamicBodyCount)
         setHasDynamicBodies(diag.dynamicBodyCount > 0)
         updateTelemetryText(performance.now(), true)
         onOverlayNeedsDrawRef.current()
       }
 
-      return { spawnedCount, verticesBefore, verticesAfter }
+      return {
+        spawnedStrokeIds: transferred.spawnedStrokeIds,
+        spawnedCount: transferred.spawnedBodies.length,
+        verticesBefore: transferred.verticesBefore,
+        verticesAfter: transferred.verticesAfter,
+      }
     },
     [updateTelemetryText],
   )
 
   const clearStagePhysics = useCallback(() => {
     const world = worldRef.current
-    if (!world || world.isDisposed()) return
+    if (!world || world.isDisposed()) {
+      return { clearedDynamicCount: 0 }
+    }
 
+    const clearedDynamicCount = world.getDiagnostics().dynamicBodyCount
     world.clearDynamicBodies()
     setDynamicBodyCount(0)
     setHasDynamicBodies(false)
     updateTelemetryText(performance.now(), true)
     onOverlayNeedsDrawRef.current()
+    return { clearedDynamicCount }
   }, [updateTelemetryText])
 
   return {
     stepPhysicsAt,
     getPhysicsBodies,
     dropStageBall,
+    spawnStrokeToStage,
     dropStrokesToStage,
     clearStagePhysics,
     dynamicBodyCount,

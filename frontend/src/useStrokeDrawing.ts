@@ -16,6 +16,7 @@ const SAMPLE_COLORS = ['#14b8a6', '#f97316', '#3b82f6', '#ec4899']
 
 export interface UseStrokeDrawingOptions {
   onActiveStrokeChange?: (activeStroke: StrokePath | null) => void
+  onStrokeFinalized?: (stroke: StrokePath) => boolean
 }
 
 export function useStrokeDrawing(options: UseStrokeDrawingOptions = {}) {
@@ -27,9 +28,11 @@ export function useStrokeDrawing(options: UseStrokeDrawingOptions = {}) {
   const completedStrokesRef = useRef<readonly StrokePath[]>(completedStrokes)
 
   const onActiveStrokeChangeRef = useRef(options.onActiveStrokeChange)
+  const onStrokeFinalizedRef = useRef(options.onStrokeFinalized)
   useEffect(() => {
     onActiveStrokeChangeRef.current = options.onActiveStrokeChange
-  }, [options.onActiveStrokeChange])
+    onStrokeFinalizedRef.current = options.onStrokeFinalized
+  }, [options.onActiveStrokeChange, options.onStrokeFinalized])
 
   useEffect(() => {
     completedStrokesRef.current = completedStrokes
@@ -40,9 +43,12 @@ export function useStrokeDrawing(options: UseStrokeDrawingOptions = {}) {
       const previous = finalizeActiveStroke(activeStrokeRef.current)
       activeStrokeRef.current = null
       if (previous) {
-        const nextCompleted = [...completedStrokesRef.current, previous]
-        completedStrokesRef.current = nextCompleted
-        setCompletedStrokes(nextCompleted)
+        const transferred = onStrokeFinalizedRef.current?.(previous) === true
+        if (!transferred) {
+          const nextCompleted = [...completedStrokesRef.current, previous]
+          completedStrokesRef.current = nextCompleted
+          setCompletedStrokes(nextCompleted)
+        }
       }
     }
 
@@ -93,10 +99,24 @@ export function useStrokeDrawing(options: UseStrokeDrawingOptions = {}) {
       return null
     }
 
-    const nextCompleted = [...completedStrokesRef.current, finalized]
-    completedStrokesRef.current = nextCompleted
-    setCompletedStrokes(nextCompleted)
+    const transferred = onStrokeFinalizedRef.current?.(finalized) === true
+    if (!transferred) {
+      const nextCompleted = [...completedStrokesRef.current, finalized]
+      completedStrokesRef.current = nextCompleted
+      setCompletedStrokes(nextCompleted)
+    }
     return finalized
+  }, [])
+
+  const removeCompletedStrokes = useCallback((strokeIds: readonly string[]) => {
+    if (strokeIds.length === 0) return
+
+    const idSet = new Set(strokeIds)
+    const remaining = completedStrokesRef.current.filter(
+      (stroke) => !idSet.has(stroke.id),
+    )
+    completedStrokesRef.current = remaining
+    setCompletedStrokes(remaining)
   }, [])
 
   const loadTestPath = useCallback(() => {
@@ -137,6 +157,7 @@ export function useStrokeDrawing(options: UseStrokeDrawingOptions = {}) {
     appendPoint,
     appendSyntheticPoint,
     finalizeStroke,
+    removeCompletedStrokes,
     loadTestPath,
     clearArtwork,
   }

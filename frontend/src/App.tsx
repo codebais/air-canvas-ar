@@ -36,6 +36,7 @@ function App() {
   const [showFingerDots, setShowFingerDots] = useState(true)
   const [showPoseDots, setShowPoseDots] = useState(true)
   const [isPinchDrawingEnabled, setIsPinchDrawingEnabled] = useState(true)
+  const [spawnPhysicsOnRelease, setSpawnPhysicsOnRelease] = useState(true)
   const [brushColor, setBrushColor] = useState(DEFAULT_BRUSH_COLOR)
   const [brushWidth, setBrushWidth] = useState(DEFAULT_BRUSH_WIDTH)
   const [studioStatus, setStudioStatus] = useState(
@@ -44,10 +45,12 @@ function App() {
   const [smoothingWindow, setSmoothingWindow] = useState(DEFAULT_SMOOTHING_WINDOW)
   const [minPointDistance, setMinPointDistance] = useState(DEFAULT_MIN_POINT_DISTANCE)
   const drawActiveStrokeRef = useRef<((stroke: StrokePath | null) => void) | null>(null)
+  const handleStrokeFinalizedRef = useRef<((stroke: StrokePath) => boolean) | null>(null)
   const getPhysicsBodiesRef = useRef<(() => readonly PhysicsBodyRenderSnapshot[]) | null>(null)
   const stepPhysicsAtRef = useRef<((nowMs: number) => boolean) | null>(null)
   const pinchControllerRef = useRef(createPinchDrawingController())
   const isPinchDrawingEnabledRef = useRef(isPinchDrawingEnabled)
+  const spawnPhysicsOnReleaseRef = useRef(spawnPhysicsOnRelease)
   const brushColorRef = useRef(brushColor)
   const brushWidthRef = useRef(brushWidth)
   const startStrokeButtonRef = useRef<HTMLButtonElement>(null)
@@ -56,6 +59,10 @@ function App() {
   useEffect(() => {
     isPinchDrawingEnabledRef.current = isPinchDrawingEnabled
   }, [isPinchDrawingEnabled])
+
+  useEffect(() => {
+    spawnPhysicsOnReleaseRef.current = spawnPhysicsOnRelease
+  }, [spawnPhysicsOnRelease])
 
   useEffect(() => {
     brushColorRef.current = brushColor
@@ -69,6 +76,10 @@ function App() {
     drawActiveStrokeRef.current?.(activeStroke)
   }, [])
 
+  const handleStrokeFinalized = useCallback((stroke: StrokePath): boolean => {
+    return handleStrokeFinalizedRef.current?.(stroke) ?? false
+  }, [])
+
   const {
     completedStrokes,
     isStrokeActive,
@@ -76,10 +87,12 @@ function App() {
     appendPoint,
     appendSyntheticPoint,
     finalizeStroke,
+    removeCompletedStrokes,
     loadTestPath,
     clearArtwork,
   } = useStrokeDrawing({
     onActiveStrokeChange: handleActiveStrokeChange,
+    onStrokeFinalized: handleStrokeFinalized,
   })
 
   const {
@@ -212,10 +225,12 @@ function App() {
       document.activeElement === clearArtworkButtonRef.current
     pinchControllerRef.current.reset({ waitForOpen: true })
     const { clearedCompletedCount, hadActiveStroke } = clearArtwork()
+    const { clearedDynamicCount } = clearStagePhysics()
 
-    if (clearedCompletedCount > 0) {
-      const noun = clearedCompletedCount === 1 ? 'stroke' : 'strokes'
-      setStudioStatus(`Cleared ${clearedCompletedCount} completed ${noun}`)
+    if (clearedCompletedCount > 0 || clearedDynamicCount > 0) {
+      setStudioStatus(
+        `Cleared ${clearedCompletedCount} static stroke(s) and ${clearedDynamicCount} physics body(ies)`,
+      )
     } else if (hadActiveStroke) {
       setStudioStatus('Cleared active stroke')
     } else {
@@ -290,6 +305,7 @@ function App() {
     stepPhysicsAt,
     getPhysicsBodies,
     dropStageBall,
+    spawnStrokeToStage,
     dropStrokesToStage,
     clearStagePhysics,
     dynamicBodyCount,
@@ -305,7 +321,13 @@ function App() {
   useEffect(() => {
     stepPhysicsAtRef.current = stepPhysicsAt
     getPhysicsBodiesRef.current = getPhysicsBodies
-  }, [stepPhysicsAt, getPhysicsBodies])
+    handleStrokeFinalizedRef.current = (stroke: StrokePath): boolean => {
+      if (!spawnPhysicsOnReleaseRef.current) {
+        return false
+      }
+      return spawnStrokeToStage(stroke) !== null
+    }
+  }, [stepPhysicsAt, getPhysicsBodies, spawnStrokeToStage])
 
   const handleDropStageBall = () => {
     dropStageBall()
@@ -313,11 +335,14 @@ function App() {
   }
 
   const handleDropStrokes = () => {
-    const { spawnedCount, verticesBefore, verticesAfter } =
+    const { spawnedStrokeIds, spawnedCount, verticesBefore, verticesAfter } =
       dropStrokesToStage(completedStrokes)
+    if (spawnedCount > 0) {
+      removeCompletedStrokes(spawnedStrokeIds)
+    }
     setStudioStatus(
       spawnedCount > 0
-        ? `Dropped ${spawnedCount} stroke ${spawnedCount === 1 ? 'body' : 'bodies'} (vertices: ${verticesBefore} -> ${verticesAfter})`
+        ? `Transferred ${spawnedCount} stroke ${spawnedCount === 1 ? 'body' : 'bodies'} to physics (vertices: ${verticesBefore} -> ${verticesAfter})`
         : 'Draw a multi-point stroke first to drop into physics',
     )
   }
@@ -394,7 +419,11 @@ function App() {
               ref={clearArtworkButtonRef}
               type="button"
               onClick={handleClearArtwork}
-              disabled={completedStrokes.length === 0 && !isStrokeActive}
+              disabled={
+                completedStrokes.length === 0 &&
+                !isStrokeActive &&
+                dynamicBodyCount === 0
+              }
             >
               clear artwork
             </button>
@@ -516,6 +545,24 @@ function App() {
               onChange={(event) => handleTogglePinchDrawing(event.target.checked)}
             />
             Enable pinch drawing
+          </label>
+
+          <label className="corner-toggle">
+            <input
+              type="checkbox"
+              checked={spawnPhysicsOnRelease}
+              onChange={(event) => {
+                const enabled = event.target.checked
+                spawnPhysicsOnReleaseRef.current = enabled
+                setSpawnPhysicsOnRelease(enabled)
+                setStudioStatus(
+                  enabled
+                    ? 'Strokes drop to physics on release'
+                    : 'Strokes stay static until dropped',
+                )
+              }}
+            />
+            Release strokes to physics
           </label>
 
           <div className="slider-control">

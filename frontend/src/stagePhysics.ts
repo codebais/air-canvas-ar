@@ -17,6 +17,22 @@ export const STAGE_BOUNDARY_THICKNESS = 48
 export const STAGE_BOUNDARY_INSET = 6
 export const STAGE_RESIZE_POLICY = 'rebuild-and-reset' as const
 
+export const PHYSICS_COLLISION_CATEGORY = {
+  BOUNDARY: 0x0001,
+  STROKE: 0x0002,
+  TEST_BALL: 0x0004,
+} as const
+
+function applyCollisionFilter(
+  body: Matter.Body,
+  filter: Matter.ICollisionFilter,
+): void {
+  body.collisionFilter = { ...filter }
+  for (const part of body.parts) {
+    part.collisionFilter = { ...filter }
+  }
+}
+
 export interface FixedTimestepStepResult {
   frameDeltaMs: number
   stepsToRun: number
@@ -48,6 +64,8 @@ export interface PhysicsBodyRenderSnapshot {
   parts?: PhysicsBodyPartSnapshot[]
   localVertices?: Point2D[]
   strokeWidth?: number
+  sourceStrokeId?: string
+  collisionCategory?: number
   shapeClassification?: ShapeClassification
   rawVertexCount?: number
   simplifiedVertexCount?: number
@@ -86,6 +104,8 @@ interface TrackedBodyMeta {
   parts?: readonly CompoundSubPart[]
   localVertices?: Point2D[]
   strokeWidth?: number
+  sourceStrokeId?: string
+  collisionCategory?: number
   shapeClassification?: ShapeClassification
   rawVertexCount?: number
   simplifiedVertexCount?: number
@@ -217,6 +237,13 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
       isStatic: true,
       restitution: 0.55,
       friction: 0.2,
+      collisionFilter: {
+        category: PHYSICS_COLLISION_CATEGORY.BOUNDARY,
+        mask:
+          PHYSICS_COLLISION_CATEGORY.STROKE |
+          PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+        group: 0,
+      },
     }
     const boundarySpecs: Array<{
       label: string
@@ -272,6 +299,7 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
         body,
         width: spec.width,
         height: spec.height,
+        collisionCategory: PHYSICS_COLLISION_CATEGORY.BOUNDARY,
         fillColor: 'rgba(15, 23, 42, 0.38)',
         strokeColor: 'rgba(255, 255, 255, 0.35)',
       })
@@ -304,6 +332,14 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
       friction: options.friction ?? 0.1,
       frictionAir: 0.004,
       label: 'stage-ball',
+      collisionFilter: {
+        category: PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+        mask:
+          PHYSICS_COLLISION_CATEGORY.BOUNDARY |
+          PHYSICS_COLLISION_CATEGORY.STROKE |
+          PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+        group: 0,
+      },
     })
 
     if (
@@ -322,23 +358,13 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
       kind: 'circle',
       body,
       radius,
+      collisionCategory: PHYSICS_COLLISION_CATEGORY.TEST_BALL,
       fillColor,
       strokeColor: '#ffffff',
     }
     registerBody(meta)
 
-    return {
-      id: body.id,
-      label: body.label,
-      kind: 'circle',
-      x: body.position.x,
-      y: body.position.y,
-      angle: body.angle,
-      radius,
-      fillColor,
-      strokeColor: meta.strokeColor,
-      isStatic: body.isStatic,
-    }
+    return toRenderSnapshot(meta)
   }
 
   const toRenderSnapshot = (meta: TrackedBodyMeta): PhysicsBodyRenderSnapshot => {
@@ -359,6 +385,8 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
           width: part.width,
           height: part.height,
         })),
+        sourceStrokeId: meta.sourceStrokeId,
+        collisionCategory: meta.collisionCategory,
         shapeClassification: meta.shapeClassification,
         rawVertexCount: meta.rawVertexCount,
         simplifiedVertexCount: meta.simplifiedVertexCount,
@@ -378,6 +406,8 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
         angle: meta.body.angle,
         localVertices: meta.localVertices.map((v) => ({ x: v.x, y: v.y })),
         strokeWidth: meta.strokeWidth,
+        sourceStrokeId: meta.sourceStrokeId,
+        collisionCategory: meta.collisionCategory,
         shapeClassification: meta.shapeClassification,
         rawVertexCount: meta.rawVertexCount,
         simplifiedVertexCount: meta.simplifiedVertexCount,
@@ -397,6 +427,8 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
       radius: meta.radius,
       width: meta.width,
       height: meta.height,
+      sourceStrokeId: meta.sourceStrokeId,
+      collisionCategory: meta.collisionCategory,
       fillColor: meta.fillColor,
       strokeColor: meta.strokeColor,
       isStatic: meta.body.isStatic,
@@ -420,13 +452,25 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
       return null
     }
 
+    const strokeCollisionFilter: Matter.ICollisionFilter = {
+      category: PHYSICS_COLLISION_CATEGORY.STROKE,
+      mask:
+        PHYSICS_COLLISION_CATEGORY.BOUNDARY |
+        PHYSICS_COLLISION_CATEGORY.STROKE |
+        PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+      group: 0,
+    }
+
     if (built.kind === 'polygon') {
+      applyCollisionFilter(built.body, strokeCollisionFilter)
       const meta: TrackedBodyMeta = {
         id: built.body.id,
         kind: 'polygon',
         body: built.body,
         localVertices: built.localVertices,
         strokeWidth: built.width,
+        sourceStrokeId: built.strokeId,
+        collisionCategory: PHYSICS_COLLISION_CATEGORY.STROKE,
         shapeClassification: built.analysis.classification,
         rawVertexCount: built.rawVertexCount,
         simplifiedVertexCount: built.simplifiedVertexCount,
@@ -438,11 +482,14 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
     }
 
     const { compound } = built
+    applyCollisionFilter(compound.body, strokeCollisionFilter)
     const meta: TrackedBodyMeta = {
       id: compound.body.id,
       kind: 'compound',
       body: compound.body,
       parts: compound.parts,
+      sourceStrokeId: compound.strokeId,
+      collisionCategory: PHYSICS_COLLISION_CATEGORY.STROKE,
       shapeClassification: built.analysis.classification,
       rawVertexCount: compound.rawVertexCount,
       simplifiedVertexCount: compound.simplifiedVertexCount,
@@ -614,6 +661,16 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
     disposed = true
   }
 
+  const getTrackedStrokeIds = (): string[] => {
+    const ids: string[] = []
+    for (const meta of trackedBodies.values()) {
+      if (meta.sourceStrokeId) {
+        ids.push(meta.sourceStrokeId)
+      }
+    }
+    return ids
+  }
+
   return {
     spawnBall,
     spawnStrokeBody,
@@ -623,6 +680,7 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
     pruneOffstageDynamicBodies,
     clearDynamicBodies,
     getRenderBodies,
+    getTrackedStrokeIds,
     getDiagnostics,
     dispose,
     isDisposed: () => disposed,
