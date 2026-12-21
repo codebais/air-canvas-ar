@@ -1,9 +1,10 @@
 import Matter from 'matter-js'
 import {
-  createNormalizedStrokeCompoundBody,
-  type CompoundSubPart,
-  type OpenStrokeCompoundOptions,
-} from './strokePhysicsBody'
+  createNormalizedStrokePhysicsBody,
+  type ClosedShapeBodyOptions,
+  type ShapeClassification,
+} from './closedShapePhysics'
+import { type CompoundSubPart } from './strokePhysicsBody'
 import type { StrokePath } from './strokeRenderer'
 import { getContainedVideoRect, type Point2D, type Size2D } from './videoGeometry'
 
@@ -37,7 +38,7 @@ export interface PhysicsBodyPartSnapshot {
 export interface PhysicsBodyRenderSnapshot {
   id: number
   label: string
-  kind: 'circle' | 'rectangle' | 'compound'
+  kind: 'circle' | 'rectangle' | 'compound' | 'polygon'
   x: number
   y: number
   angle: number
@@ -45,6 +46,9 @@ export interface PhysicsBodyRenderSnapshot {
   width?: number
   height?: number
   parts?: PhysicsBodyPartSnapshot[]
+  localVertices?: Point2D[]
+  strokeWidth?: number
+  shapeClassification?: ShapeClassification
   rawVertexCount?: number
   simplifiedVertexCount?: number
   fillColor: string
@@ -74,12 +78,15 @@ export interface SpawnBallOptions {
 
 interface TrackedBodyMeta {
   id: number
-  kind: 'circle' | 'rectangle' | 'compound'
+  kind: 'circle' | 'rectangle' | 'compound' | 'polygon'
   body: Matter.Body
   radius?: number
   width?: number
   height?: number
   parts?: readonly CompoundSubPart[]
+  localVertices?: Point2D[]
+  strokeWidth?: number
+  shapeClassification?: ShapeClassification
   rawVertexCount?: number
   simplifiedVertexCount?: number
   fillColor: string
@@ -352,6 +359,26 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
           width: part.width,
           height: part.height,
         })),
+        shapeClassification: meta.shapeClassification,
+        rawVertexCount: meta.rawVertexCount,
+        simplifiedVertexCount: meta.simplifiedVertexCount,
+        fillColor: meta.fillColor,
+        strokeColor: meta.strokeColor,
+        isStatic: meta.body.isStatic,
+      }
+    }
+
+    if (meta.kind === 'polygon' && meta.localVertices) {
+      return {
+        id: meta.id,
+        label: meta.body.label,
+        kind: 'polygon',
+        x: meta.body.position.x,
+        y: meta.body.position.y,
+        angle: meta.body.angle,
+        localVertices: meta.localVertices.map((v) => ({ x: v.x, y: v.y })),
+        strokeWidth: meta.strokeWidth,
+        shapeClassification: meta.shapeClassification,
         rawVertexCount: meta.rawVertexCount,
         simplifiedVertexCount: meta.simplifiedVertexCount,
         fillColor: meta.fillColor,
@@ -378,26 +405,45 @@ export function createStagePhysicsWorld(initialStageSize: Size2D) {
 
   const spawnStrokeBody = (
     normalizedStroke: StrokePath,
-    options: OpenStrokeCompoundOptions = {},
+    options: ClosedShapeBodyOptions = {},
   ): PhysicsBodyRenderSnapshot | null => {
     if (disposed) {
       return null
     }
 
-    const compound = createNormalizedStrokeCompoundBody(
+    const built = createNormalizedStrokePhysicsBody(
       normalizedStroke,
       stageSize,
       options,
     )
-    if (!compound) {
+    if (!built) {
       return null
     }
 
+    if (built.kind === 'polygon') {
+      const meta: TrackedBodyMeta = {
+        id: built.body.id,
+        kind: 'polygon',
+        body: built.body,
+        localVertices: built.localVertices,
+        strokeWidth: built.width,
+        shapeClassification: built.analysis.classification,
+        rawVertexCount: built.rawVertexCount,
+        simplifiedVertexCount: built.simplifiedVertexCount,
+        fillColor: built.color,
+        strokeColor: built.color,
+      }
+      registerBody(meta)
+      return toRenderSnapshot(meta)
+    }
+
+    const { compound } = built
     const meta: TrackedBodyMeta = {
       id: compound.body.id,
       kind: 'compound',
       body: compound.body,
       parts: compound.parts,
+      shapeClassification: built.analysis.classification,
       rawVertexCount: compound.rawVertexCount,
       simplifiedVertexCount: compound.simplifiedVertexCount,
       fillColor: compound.color,
@@ -633,6 +679,29 @@ export function renderPhysicsBodies(
         ctx.lineWidth = 2
         ctx.stroke()
       }
+    } else if (
+      body.kind === 'polygon' &&
+      body.localVertices &&
+      body.localVertices.length >= 3
+    ) {
+      ctx.beginPath()
+      ctx.moveTo(body.localVertices[0].x, body.localVertices[0].y)
+      for (let i = 1; i < body.localVertices.length; i += 1) {
+        ctx.lineTo(body.localVertices[i].x, body.localVertices[i].y)
+      }
+      ctx.closePath()
+
+      ctx.save()
+      ctx.globalAlpha = 0.32
+      ctx.fillStyle = body.fillColor
+      ctx.fill()
+      ctx.restore()
+
+      ctx.lineJoin = 'round'
+      ctx.lineCap = 'round'
+      ctx.lineWidth = body.strokeWidth ?? 4
+      ctx.strokeStyle = body.strokeColor
+      ctx.stroke()
     } else if (
       body.kind === 'rectangle' &&
       body.width !== undefined &&
