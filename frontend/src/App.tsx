@@ -20,9 +20,12 @@ import {
   MAX_SMOOTHING_WINDOW,
   MIN_SMOOTHING_WINDOW,
 } from './pointSmoother'
-import { EMPTY_POSE_TRACKING_FRAME } from './poseLandmarks'
+import { EMPTY_POSE_TRACKING_FRAME, type PoseBodyLandmarks } from './poseLandmarks'
 import { PhysicsSandboxPanel } from './PhysicsSandboxPanel'
-import type { PhysicsBodyRenderSnapshot } from './stagePhysics'
+import type {
+  HeadColliderSnapshot,
+  PhysicsBodyRenderSnapshot,
+} from './stagePhysics'
 import { type StrokePath } from './strokeRenderer'
 import { useCameraStream } from './useCameraStream'
 import { useHandTracking } from './useHandTracking'
@@ -35,6 +38,7 @@ function App() {
   const [showCornerDots, setShowCornerDots] = useState(true)
   const [showFingerDots, setShowFingerDots] = useState(true)
   const [showPoseDots, setShowPoseDots] = useState(true)
+  const [showHeadCollider, setShowHeadCollider] = useState(false)
   const [isPinchDrawingEnabled, setIsPinchDrawingEnabled] = useState(true)
   const [spawnPhysicsOnRelease, setSpawnPhysicsOnRelease] = useState(true)
   const [brushColor, setBrushColor] = useState(DEFAULT_BRUSH_COLOR)
@@ -47,7 +51,11 @@ function App() {
   const drawActiveStrokeRef = useRef<((stroke: StrokePath | null) => void) | null>(null)
   const handleStrokeFinalizedRef = useRef<((stroke: StrokePath) => boolean) | null>(null)
   const getPhysicsBodiesRef = useRef<(() => readonly PhysicsBodyRenderSnapshot[]) | null>(null)
+  const getHeadColliderRef = useRef<(() => HeadColliderSnapshot | null) | null>(null)
   const stepPhysicsAtRef = useRef<((nowMs: number) => boolean) | null>(null)
+  const syncHeadProxyFromPoseRef = useRef<
+    ((pose: PoseBodyLandmarks | null) => void) | null
+  >(null)
   const pinchControllerRef = useRef(createPinchDrawingController())
   const isPinchDrawingEnabledRef = useRef(isPinchDrawingEnabled)
   const spawnPhysicsOnReleaseRef = useRef(spawnPhysicsOnRelease)
@@ -109,6 +117,10 @@ function App() {
     return getPhysicsBodiesRef.current?.() ?? []
   }, [])
 
+  const readHeadCollider = useCallback(() => {
+    return getHeadColliderRef.current?.() ?? null
+  }, [])
+
   const {
     stageRef,
     artworkCanvasRef,
@@ -123,8 +135,10 @@ function App() {
     showCornerDots,
     showFingerDots,
     showPoseDots,
+    showHeadCollider,
     artworkStrokes: completedStrokes,
     getPhysicsBodies: readPhysicsBodies,
+    getHeadCollider: readHeadCollider,
   })
 
   useEffect(() => {
@@ -164,6 +178,7 @@ function App() {
         isPinching = pinchState.phase === 'pinching'
       }
 
+      syncHeadProxyFromPoseRef.current?.(poseResult.frame.pose)
       stepPhysicsAtRef.current?.(nowMs)
       drawFrame({ handFrame, poseFrame: poseResult.frame, isPinching })
       return { poseInferenceMs: poseResult.inferenceMs }
@@ -194,6 +209,7 @@ function App() {
       finalizeStroke,
     })
     clearPoseFrame()
+    syncHeadProxyFromPoseRef.current?.(null)
     drawFrame({
       handFrame: EMPTY_HAND_TRACKING_FRAME,
       poseFrame: EMPTY_POSE_TRACKING_FRAME,
@@ -304,6 +320,8 @@ function App() {
   const {
     stepPhysicsAt,
     getPhysicsBodies,
+    getHeadCollider,
+    syncHeadProxyFromPose,
     dropStageBall,
     spawnStrokeToStage,
     dropStrokesToStage,
@@ -321,13 +339,21 @@ function App() {
   useEffect(() => {
     stepPhysicsAtRef.current = stepPhysicsAt
     getPhysicsBodiesRef.current = getPhysicsBodies
+    getHeadColliderRef.current = getHeadCollider
+    syncHeadProxyFromPoseRef.current = syncHeadProxyFromPose
     handleStrokeFinalizedRef.current = (stroke: StrokePath): boolean => {
       if (!spawnPhysicsOnReleaseRef.current) {
         return false
       }
       return spawnStrokeToStage(stroke) !== null
     }
-  }, [stepPhysicsAt, getPhysicsBodies, spawnStrokeToStage])
+  }, [
+    stepPhysicsAt,
+    getPhysicsBodies,
+    getHeadCollider,
+    syncHeadProxyFromPose,
+    spawnStrokeToStage,
+  ])
 
   const handleDropStageBall = () => {
     dropStageBall()
@@ -623,6 +649,15 @@ function App() {
               onChange={(event) => setShowPoseDots(event.target.checked)}
             />
             Show head &amp; arm dots
+          </label>
+
+          <label className="corner-toggle">
+            <input
+              type="checkbox"
+              checked={showHeadCollider}
+              onChange={(event) => setShowHeadCollider(event.target.checked)}
+            />
+            Show head collider outline
           </label>
 
           <p className="model-status" role="status" aria-live="polite">

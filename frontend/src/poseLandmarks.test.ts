@@ -55,6 +55,8 @@ describe('extractPoseTrackingFrame', () => {
 
     expect(frame.hasPose).toBe(true)
     expect(frame.pose?.head).toEqual({ x: 0.5, y: 0.2 })
+    expect(frame.pose?.leftEar).toEqual({ x: 0.14, y: 0.14 })
+    expect(frame.pose?.rightEar).toEqual({ x: 0.16, y: 0.16 })
     expect(frame.pose?.leftShoulder).toEqual({ x: 0.6, y: 0.35 })
     expect(frame.pose?.rightWrist).toEqual({ x: 0.25, y: 0.55 })
     expect(frame.pose?.leftElbow).toEqual({ x: 0.26, y: 0.26 })

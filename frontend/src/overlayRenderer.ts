@@ -3,6 +3,7 @@ import type { HandTrackingFrame } from './handLandmarks'
 import { type PoseBodyLandmarks, type PoseTrackingFrame } from './poseLandmarks'
 import {
   renderPhysicsBodies,
+  type HeadColliderSnapshot,
   type PhysicsBodyRenderSnapshot,
 } from './stagePhysics'
 import {
@@ -31,10 +32,12 @@ export interface OverlayRenderOptions {
   showCornerDots: boolean
   showFingerDots: boolean
   showPoseDots: boolean
+  showHeadCollider?: boolean
   isPinching?: boolean
   handFrame: HandTrackingFrame
   poseFrame: PoseTrackingFrame
   physicsBodies?: readonly PhysicsBodyRenderSnapshot[]
+  headCollider?: HeadColliderSnapshot | null
 }
 
 const POSE_POINT_STYLES: Array<{
@@ -122,10 +125,12 @@ export function renderOverlayCanvas(
     showCornerDots,
     showFingerDots,
     showPoseDots,
+    showHeadCollider = false,
     isPinching = false,
     handFrame,
     poseFrame,
     physicsBodies = [],
+    headCollider = null,
   } = options
 
   const ctx = prepareCanvas2D(canvas, stageSize)
@@ -171,5 +176,16 @@ export function renderOverlayCanvas(
 
   if (physicsBodies.length > 0) {
     renderPhysicsBodies(ctx, physicsBodies)
+  }
+
+  if (showHeadCollider && headCollider) {
+    ctx.save()
+    ctx.setLineDash([6, 4])
+    ctx.lineWidth = 2
+    ctx.strokeStyle = '#a855f7'
+    ctx.beginPath()
+    ctx.arc(headCollider.x, headCollider.y, headCollider.radius, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
   }
 }

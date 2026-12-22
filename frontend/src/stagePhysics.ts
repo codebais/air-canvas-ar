@@ -4,6 +4,7 @@ import {
   type ClosedShapeBodyOptions,
   type ShapeClassification,
 } from './closedShapePhysics'
+import type { HeadRadiusSource } from './headCollider'
 import { type CompoundSubPart } from './strokePhysicsBody'
 import type { StrokePath } from './strokeRenderer'
 import { getContainedVideoRect, type Point2D, type Size2D } from './videoGeometry'
@@ -28,7 +29,22 @@ export const PHYSICS_COLLISION_CATEGORY = {
   BOUNDARY: 0x0001,
   STROKE: 0x0002,
   TEST_BALL: 0x0004,
+  BODY_COLLIDER: 0x0008,
 } as const
+
+export interface HeadColliderInput {
+  x: number
+  y: number
+  radius: number
+  source?: HeadRadiusSource
+}
+
+export interface HeadColliderSnapshot {
+  x: number
+  y: number
+  radius: number
+  source?: HeadRadiusSource
+}
 
 function applyCollisionFilter(
   body: Matter.Body,
@@ -92,6 +108,7 @@ export interface StagePhysicsDiagnostics {
   totalSubsteps: number
   cappedFrameCount: number
   resizeCount: number
+  hasHeadCollider: boolean
   lastFrameDeltaMs: number
   stageSize: Size2D
 }
@@ -245,6 +262,9 @@ export function createStagePhysicsWorld(
   })
 
   const trackedBodies = new Map<number, TrackedBodyMeta>()
+  let headProxyBody: Matter.Body | null = null
+  let headProxyRadius = 0
+  let headProxySource: HeadRadiusSource | undefined
   let lastTimestampMs: number | null = null
   let accumulatorMs = 0
   let totalSubsteps = 0
@@ -419,7 +439,8 @@ export function createStagePhysicsWorld(
         mask:
           PHYSICS_COLLISION_CATEGORY.BOUNDARY |
           PHYSICS_COLLISION_CATEGORY.STROKE |
-          PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+          PHYSICS_COLLISION_CATEGORY.TEST_BALL |
+          PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
         group: 0,
       },
     })
@@ -545,7 +566,8 @@ export function createStagePhysicsWorld(
       mask:
         PHYSICS_COLLISION_CATEGORY.BOUNDARY |
         PHYSICS_COLLISION_CATEGORY.STROKE |
-        PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+        PHYSICS_COLLISION_CATEGORY.TEST_BALL |
+        PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
       group: 0,
     }
 
@@ -674,6 +696,81 @@ export function createStagePhysicsWorld(
     return snapshots
   }
 
+  const syncHeadCollider = (
+    spec: HeadColliderInput | null,
+  ): HeadColliderSnapshot | null => {
+    if (disposed) {
+      return null
+    }
+
+    if (
+      !spec ||
+      !Number.isFinite(spec.x) ||
+      !Number.isFinite(spec.y) ||
+      !Number.isFinite(spec.radius) ||
+      spec.radius <= 0
+    ) {
+      if (headProxyBody) {
+        Matter.Composite.remove(engine.world, headProxyBody)
+        headProxyBody = null
+        headProxyRadius = 0
+        headProxySource = undefined
+      }
+      return null
+    }
+
+    const needsRebuild =
+      !headProxyBody || Math.abs(spec.radius - headProxyRadius) > 1.5
+
+    if (needsRebuild) {
+      if (headProxyBody) {
+        Matter.Composite.remove(engine.world, headProxyBody)
+      }
+
+      headProxyBody = Matter.Bodies.circle(spec.x, spec.y, spec.radius, {
+        isStatic: true,
+        restitution: 0.65,
+        friction: 0.15,
+        label: 'pose-head-proxy',
+        collisionFilter: {
+          category: PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
+          mask:
+            PHYSICS_COLLISION_CATEGORY.STROKE |
+            PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+          group: 0,
+        },
+      })
+      headProxyRadius = spec.radius
+      headProxySource = spec.source
+      Matter.Composite.add(engine.world, headProxyBody)
+    } else if (headProxyBody) {
+      Matter.Body.setPosition(headProxyBody, { x: spec.x, y: spec.y })
+      headProxySource = spec.source
+    }
+
+    return headProxyBody
+      ? {
+          x: headProxyBody.position.x,
+          y: headProxyBody.position.y,
+          radius: headProxyRadius,
+          source: headProxySource,
+        }
+      : null
+  }
+
+  const getHeadCollider = (): HeadColliderSnapshot | null => {
+    if (disposed || !headProxyBody) {
+      return null
+    }
+
+    return {
+      x: headProxyBody.position.x,
+      y: headProxyBody.position.y,
+      radius: headProxyRadius,
+      source: headProxySource,
+    }
+  }
+
   const getDiagnostics = (): StagePhysicsDiagnostics => {
     let dynamicBodyCount = 0
     let dynamicPartCount = 0
@@ -698,6 +795,7 @@ export function createStagePhysicsWorld(
       totalSubsteps,
       cappedFrameCount,
       resizeCount,
+      hasHeadCollider: headProxyBody !== null,
       lastFrameDeltaMs,
       stageSize: { ...stageSize },
     }
@@ -728,6 +826,9 @@ export function createStagePhysicsWorld(
     }
 
     trackedBodies.clear()
+    headProxyBody = null
+    headProxyRadius = 0
+    headProxySource = undefined
     Matter.Composite.clear(engine.world, false)
     Matter.Engine.clear(engine)
 
@@ -751,6 +852,9 @@ export function createStagePhysicsWorld(
     }
 
     trackedBodies.clear()
+    headProxyBody = null
+    headProxyRadius = 0
+    headProxySource = undefined
     Matter.Composite.clear(engine.world, false)
     Matter.Engine.clear(engine)
     disposed = true
@@ -769,6 +873,8 @@ export function createStagePhysicsWorld(
   return {
     spawnBall,
     spawnStrokeBody,
+    syncHeadCollider,
+    getHeadCollider,
     stepAtTimestamp,
     resetTiming,
     rebuildForResize,

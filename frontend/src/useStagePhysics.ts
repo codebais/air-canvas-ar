@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { computeHeadColliderFromPose } from './headCollider'
 import { logger } from './logger'
+import type { PoseBodyLandmarks } from './poseLandmarks'
 import {
   STAGE_RESIZE_POLICY,
   createStagePhysicsWorld,
   getVideoAlignedSpawnPoint,
+  type HeadColliderSnapshot,
   type PhysicsBodyRenderSnapshot,
 } from './stagePhysics'
 import { transferExistingStrokesToPhysics } from './strokeOwnership'
@@ -166,6 +169,27 @@ export function useStagePhysics({
     return worldRef.current?.getRenderBodies() ?? []
   }, [])
 
+  const getHeadCollider = useCallback((): HeadColliderSnapshot | null => {
+    return worldRef.current?.getHeadCollider() ?? null
+  }, [])
+
+  const syncHeadProxyFromPose = useCallback(
+    (pose: PoseBodyLandmarks | null | undefined) => {
+      const world = worldRef.current
+      if (!world || world.isDisposed()) {
+        return
+      }
+
+      const spec = computeHeadColliderFromPose(
+        pose,
+        videoDimensionsRef.current,
+        stageSizeRef.current,
+      )
+      world.syncHeadCollider(spec)
+    },
+    [],
+  )
+
   const dropStageBall = useCallback(() => {
     const currentStage = stageSizeRef.current
     if (currentStage.width <= 0 || currentStage.height <= 0) {
@@ -285,6 +309,8 @@ export function useStagePhysics({
   return {
     stepPhysicsAt,
     getPhysicsBodies,
+    getHeadCollider,
+    syncHeadProxyFromPose,
     dropStageBall,
     spawnStrokeToStage,
     dropStrokesToStage,

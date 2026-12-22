@@ -8,6 +8,8 @@ export const DEFAULT_MIN_POSE_CONFIDENCE = 0.5
 // MediaPipe Pose landmark indices for upper-body tracking (torso/hips excluded).
 export const POSE_INDICES = {
   head: 0, // Nose as head reference point
+  leftEar: 7,
+  rightEar: 8,
   leftShoulder: 11,
   rightShoulder: 12,
   leftElbow: 13,
@@ -18,6 +20,8 @@ export const POSE_INDICES = {
 
 export interface PoseBodyLandmarks {
   head: Point2D | null
+  leftEar: Point2D | null
+  rightEar: Point2D | null
   leftShoulder: Point2D | null
   rightShoulder: Point2D | null
   leftElbow: Point2D | null
@@ -92,6 +96,8 @@ export function extractPoseTrackingFrame(
 
   const pose: PoseBodyLandmarks = {
     head: extractConfidentPoint(rawLandmarks[POSE_INDICES.head], minConfidence),
+    leftEar: extractConfidentPoint(rawLandmarks[POSE_INDICES.leftEar], minConfidence),
+    rightEar: extractConfidentPoint(rawLandmarks[POSE_INDICES.rightEar], minConfidence),
     leftShoulder: extractConfidentPoint(rawLandmarks[POSE_INDICES.leftShoulder], minConfidence),
     rightShoulder: extractConfidentPoint(rawLandmarks[POSE_INDICES.rightShoulder], minConfidence),
     leftElbow: extractConfidentPoint(rawLandmarks[POSE_INDICES.leftElbow], minConfidence),
