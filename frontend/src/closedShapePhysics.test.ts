@@ -331,6 +331,7 @@ describe('invalid, self-intersecting, and complex shape fallbacks', () => {
       moveTo: (x: number, y: number) => calls.push(`moveTo:${x},${y}`),
       lineTo: (x: number, y: number) => calls.push(`lineTo:${x},${y}`),
       closePath: () => calls.push('closePath'),
+      clip: () => calls.push('clip'),
       fill: () => calls.push('fill'),
       stroke: () => calls.push('stroke'),
       fillStyle: '',
@@ -373,7 +374,10 @@ describe('invalid, self-intersecting, and complex shape fallbacks', () => {
       'save',
       'fill',
       'restore',
+      'save',
+      'clip',
       'stroke',
+      'restore',
       'restore',
     ])
   })

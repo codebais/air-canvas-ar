@@ -182,8 +182,11 @@ export function useStagePhysics({
     )
     if (!spawnPoint) return
 
+    const previousDynamicCount = worldRef.current.getDiagnostics().dynamicBodyCount
     worldRef.current.spawnBall({ position: spawnPoint })
-    worldRef.current.resetTiming()
+    if (previousDynamicCount === 0) {
+      worldRef.current.resetTiming()
+    }
     const diag = worldRef.current.getDiagnostics()
     setDynamicBodyCount(diag.dynamicBodyCount)
     setHasDynamicBodies(diag.dynamicBodyCount > 0)
@@ -202,12 +205,15 @@ export function useStagePhysics({
         worldRef.current = createStagePhysicsWorld(currentStage)
       }
 
+      const previousDynamicCount = worldRef.current.getDiagnostics().dynamicBodyCount
       const snapshot = worldRef.current.spawnStrokeBody(stroke)
       if (!snapshot) {
         return null
       }
 
-      worldRef.current.resetTiming()
+      if (previousDynamicCount === 0) {
+        worldRef.current.resetTiming()
+      }
       const diag = worldRef.current.getDiagnostics()
       setDynamicBodyCount(diag.dynamicBodyCount)
       setHasDynamicBodies(diag.dynamicBodyCount > 0)
@@ -235,12 +241,15 @@ export function useStagePhysics({
       }
 
       const world = worldRef.current
+      const previousDynamicCount = world.getDiagnostics().dynamicBodyCount
       const transferred = transferExistingStrokesToPhysics(strokes, (stroke) =>
         world.spawnStrokeBody(stroke),
       )
 
       if (transferred.spawnedBodies.length > 0) {
-        world.resetTiming()
+        if (previousDynamicCount === 0) {
+          world.resetTiming()
+        }
         const diag = world.getDiagnostics()
         setDynamicBodyCount(diag.dynamicBodyCount)
         setHasDynamicBodies(diag.dynamicBodyCount > 0)

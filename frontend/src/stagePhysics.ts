@@ -850,11 +850,15 @@ export function renderPhysicsBodies(
       ctx.fill()
       ctx.restore()
 
+      // Clip thick border inside polygon vertices so outer edge aligns 1:1 with Matter collider.
+      ctx.save()
+      ctx.clip()
       ctx.lineJoin = 'round'
       ctx.lineCap = 'round'
-      ctx.lineWidth = body.strokeWidth ?? 4
+      ctx.lineWidth = (body.strokeWidth ?? 4) * 2
       ctx.strokeStyle = body.strokeColor
       ctx.stroke()
+      ctx.restore()
     } else if (
       body.kind === 'rectangle' &&
       body.width !== undefined &&
