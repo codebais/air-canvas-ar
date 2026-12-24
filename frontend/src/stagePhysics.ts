@@ -1,4 +1,5 @@
 import Matter from 'matter-js'
+import type { BodySegmentId } from './bodySegmentColliders'
 import {
   createNormalizedStrokePhysicsBody,
   type ClosedShapeBodyOptions,
@@ -44,6 +45,24 @@ export interface HeadColliderSnapshot {
   y: number
   radius: number
   source?: HeadRadiusSource
+}
+
+export interface BodySegmentColliderInput {
+  id: BodySegmentId
+  x: number
+  y: number
+  length: number
+  thickness: number
+  angle: number
+}
+
+export interface BodySegmentColliderSnapshot {
+  id: BodySegmentId
+  x: number
+  y: number
+  width: number
+  height: number
+  angle: number
 }
 
 function applyCollisionFilter(
@@ -109,6 +128,7 @@ export interface StagePhysicsDiagnostics {
   cappedFrameCount: number
   resizeCount: number
   hasHeadCollider: boolean
+  bodySegmentCount: number
   lastFrameDeltaMs: number
   stageSize: Size2D
 }
@@ -265,6 +285,10 @@ export function createStagePhysicsWorld(
   let headProxyBody: Matter.Body | null = null
   let headProxyRadius = 0
   let headProxySource: HeadRadiusSource | undefined
+  const bodySegments = new Map<
+    BodySegmentId,
+    { body: Matter.Body; width: number; height: number }
+  >()
   let lastTimestampMs: number | null = null
   let accumulatorMs = 0
   let totalSubsteps = 0
@@ -771,6 +795,101 @@ export function createStagePhysicsWorld(
     }
   }
 
+  const syncBodySegmentColliders = (
+    segments: readonly BodySegmentColliderInput[],
+  ): BodySegmentColliderSnapshot[] => {
+    if (disposed) {
+      return []
+    }
+
+    const activeIds = new Set<BodySegmentId>()
+
+    for (const seg of segments) {
+      if (
+        !Number.isFinite(seg.x) ||
+        !Number.isFinite(seg.y) ||
+        !Number.isFinite(seg.length) ||
+        !Number.isFinite(seg.thickness) ||
+        !Number.isFinite(seg.angle) ||
+        seg.length <= 0 ||
+        seg.thickness <= 0
+      ) {
+        continue
+      }
+
+      activeIds.add(seg.id)
+      const existing = bodySegments.get(seg.id)
+      const needsRebuild =
+        !existing ||
+        Math.abs(seg.length - existing.width) > 3 ||
+        Math.abs(seg.thickness - existing.height) > 2
+
+      if (needsRebuild) {
+        if (existing) {
+          Matter.Composite.remove(engine.world, existing.body)
+        }
+
+        const rectBody = Matter.Bodies.rectangle(
+          seg.x,
+          seg.y,
+          seg.length,
+          seg.thickness,
+          {
+            isStatic: true,
+            angle: seg.angle,
+            restitution: 0.6,
+            friction: 0.15,
+            label: `pose-${seg.id}`,
+            collisionFilter: {
+              category: PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
+              mask:
+                PHYSICS_COLLISION_CATEGORY.STROKE |
+                PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+              group: 0,
+            },
+          },
+        )
+        Matter.Composite.add(engine.world, rectBody)
+        bodySegments.set(seg.id, {
+          body: rectBody,
+          width: seg.length,
+          height: seg.thickness,
+        })
+      } else if (existing) {
+        Matter.Body.setPosition(existing.body, { x: seg.x, y: seg.y })
+        Matter.Body.setAngle(existing.body, seg.angle)
+      }
+    }
+
+    for (const [id, existing] of bodySegments.entries()) {
+      if (!activeIds.has(id)) {
+        Matter.Composite.remove(engine.world, existing.body)
+        bodySegments.delete(id)
+      }
+    }
+
+    return getBodySegmentColliders()
+  }
+
+  const getBodySegmentColliders = (): BodySegmentColliderSnapshot[] => {
+    if (disposed) {
+      return []
+    }
+
+    const snapshots: BodySegmentColliderSnapshot[] = []
+    for (const [id, entry] of bodySegments.entries()) {
+      snapshots.push({
+        id,
+        x: entry.body.position.x,
+        y: entry.body.position.y,
+        width: entry.width,
+        height: entry.height,
+        angle: entry.body.angle,
+      })
+    }
+    return snapshots
+  }
+
   const getDiagnostics = (): StagePhysicsDiagnostics => {
     let dynamicBodyCount = 0
     let dynamicPartCount = 0
@@ -796,6 +915,7 @@ export function createStagePhysicsWorld(
       cappedFrameCount,
       resizeCount,
       hasHeadCollider: headProxyBody !== null,
+      bodySegmentCount: bodySegments.size,
       lastFrameDeltaMs,
       stageSize: { ...stageSize },
     }
@@ -829,6 +949,7 @@ export function createStagePhysicsWorld(
     headProxyBody = null
     headProxyRadius = 0
     headProxySource = undefined
+    bodySegments.clear()
     Matter.Composite.clear(engine.world, false)
     Matter.Engine.clear(engine)
 
@@ -855,6 +976,7 @@ export function createStagePhysicsWorld(
     headProxyBody = null
     headProxyRadius = 0
     headProxySource = undefined
+    bodySegments.clear()
     Matter.Composite.clear(engine.world, false)
     Matter.Engine.clear(engine)
     disposed = true
@@ -875,6 +997,8 @@ export function createStagePhysicsWorld(
     spawnStrokeBody,
     syncHeadCollider,
     getHeadCollider,
+    syncBodySegmentColliders,
+    getBodySegmentColliders,
     stepAtTimestamp,
     resetTiming,
     rebuildForResize,

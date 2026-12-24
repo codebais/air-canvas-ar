@@ -3,6 +3,7 @@ import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmar
 import { renderOverlayCanvas } from './overlayRenderer'
 import { EMPTY_POSE_TRACKING_FRAME, type PoseTrackingFrame } from './poseLandmarks'
 import type {
+  BodySegmentColliderSnapshot,
   HeadColliderSnapshot,
   PhysicsBodyRenderSnapshot,
 } from './stagePhysics'
@@ -19,9 +20,11 @@ export interface UseStageOverlayOptions {
   showFingerDots: boolean
   showPoseDots: boolean
   showHeadCollider?: boolean
+  showBodyColliders?: boolean
   artworkStrokes: readonly StrokePath[]
   getPhysicsBodies?: () => readonly PhysicsBodyRenderSnapshot[]
   getHeadCollider?: () => HeadColliderSnapshot | null
+  getBodySegmentColliders?: () => readonly BodySegmentColliderSnapshot[]
 }
 
 export interface OverlayFrameInput {
@@ -36,9 +39,11 @@ export function useStageOverlay({
   showFingerDots,
   showPoseDots,
   showHeadCollider = false,
+  showBodyColliders = false,
   artworkStrokes,
   getPhysicsBodies,
   getHeadCollider,
+  getBodySegmentColliders,
 }: UseStageOverlayOptions) {
   const stageRef = useRef<HTMLDivElement>(null)
   const artworkCanvasRef = useRef<HTMLCanvasElement>(null)
@@ -51,9 +56,11 @@ export function useStageOverlay({
   const showFingerDotsRef = useRef(showFingerDots)
   const showPoseDotsRef = useRef(showPoseDots)
   const showHeadColliderRef = useRef(showHeadCollider)
+  const showBodyCollidersRef = useRef(showBodyColliders)
   const artworkStrokesRef = useRef<readonly StrokePath[]>(artworkStrokes)
   const getPhysicsBodiesRef = useRef(getPhysicsBodies)
   const getHeadColliderRef = useRef(getHeadCollider)
+  const getBodySegmentCollidersRef = useRef(getBodySegmentColliders)
   const activeStrokeRef = useRef<StrokePath | null>(null)
   const latestHandFrameRef = useRef<HandTrackingFrame>(EMPTY_HAND_TRACKING_FRAME)
   const latestPoseFrameRef = useRef<PoseTrackingFrame>(EMPTY_POSE_TRACKING_FRAME)
@@ -62,7 +69,8 @@ export function useStageOverlay({
   useEffect(() => {
     getPhysicsBodiesRef.current = getPhysicsBodies
     getHeadColliderRef.current = getHeadCollider
-  }, [getPhysicsBodies, getHeadCollider])
+    getBodySegmentCollidersRef.current = getBodySegmentColliders
+  }, [getPhysicsBodies, getHeadCollider, getBodySegmentColliders])
 
   useEffect(() => {
     const stage = stageRef.current
@@ -98,11 +106,13 @@ export function useStageOverlay({
       showFingerDots: showFingerDotsRef.current,
       showPoseDots: showPoseDotsRef.current,
       showHeadCollider: showHeadColliderRef.current,
+      showBodyColliders: showBodyCollidersRef.current,
       isPinching: isPinchingRef.current,
       handFrame: latestHandFrameRef.current,
       poseFrame: latestPoseFrameRef.current,
       physicsBodies: getPhysicsBodiesRef.current?.() ?? [],
       headCollider: getHeadColliderRef.current?.() ?? null,
+      bodySegmentColliders: getBodySegmentCollidersRef.current?.() ?? [],
     })
   }, [])
 
@@ -113,6 +123,7 @@ export function useStageOverlay({
     showFingerDotsRef.current = showFingerDots
     showPoseDotsRef.current = showPoseDots
     showHeadColliderRef.current = showHeadCollider
+    showBodyCollidersRef.current = showBodyColliders
 
     redrawOverlay()
   }, [
@@ -122,6 +133,7 @@ export function useStageOverlay({
     showFingerDots,
     showPoseDots,
     showHeadCollider,
+    showBodyColliders,
     redrawOverlay,
   ])
 

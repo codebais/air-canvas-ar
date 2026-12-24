@@ -3,6 +3,7 @@ import type { HandTrackingFrame } from './handLandmarks'
 import { type PoseBodyLandmarks, type PoseTrackingFrame } from './poseLandmarks'
 import {
   renderPhysicsBodies,
+  type BodySegmentColliderSnapshot,
   type HeadColliderSnapshot,
   type PhysicsBodyRenderSnapshot,
 } from './stagePhysics'
@@ -33,11 +34,13 @@ export interface OverlayRenderOptions {
   showFingerDots: boolean
   showPoseDots: boolean
   showHeadCollider?: boolean
+  showBodyColliders?: boolean
   isPinching?: boolean
   handFrame: HandTrackingFrame
   poseFrame: PoseTrackingFrame
   physicsBodies?: readonly PhysicsBodyRenderSnapshot[]
   headCollider?: HeadColliderSnapshot | null
+  bodySegmentColliders?: readonly BodySegmentColliderSnapshot[]
 }
 
 const POSE_POINT_STYLES: Array<{
@@ -126,11 +129,13 @@ export function renderOverlayCanvas(
     showFingerDots,
     showPoseDots,
     showHeadCollider = false,
+    showBodyColliders = false,
     isPinching = false,
     handFrame,
     poseFrame,
     physicsBodies = [],
     headCollider = null,
+    bodySegmentColliders = [],
   } = options
 
   const ctx = prepareCanvas2D(canvas, stageSize)
@@ -178,7 +183,7 @@ export function renderOverlayCanvas(
     renderPhysicsBodies(ctx, physicsBodies)
   }
 
-  if (showHeadCollider && headCollider) {
+  if ((showBodyColliders || showHeadCollider) && headCollider) {
     ctx.save()
     ctx.setLineDash([6, 4])
     ctx.lineWidth = 2
@@ -186,6 +191,26 @@ export function renderOverlayCanvas(
     ctx.beginPath()
     ctx.arc(headCollider.x, headCollider.y, headCollider.radius, 0, Math.PI * 2)
     ctx.stroke()
+    ctx.restore()
+  }
+
+  if (showBodyColliders && bodySegmentColliders.length > 0) {
+    ctx.save()
+    ctx.setLineDash([6, 4])
+    ctx.lineWidth = 2
+    ctx.strokeStyle = '#10b981'
+    for (const segment of bodySegmentColliders) {
+      ctx.save()
+      ctx.translate(segment.x, segment.y)
+      ctx.rotate(segment.angle)
+      ctx.strokeRect(
+        -segment.width / 2,
+        -segment.height / 2,
+        segment.width,
+        segment.height,
+      )
+      ctx.restore()
+    }
     ctx.restore()
   }
 }

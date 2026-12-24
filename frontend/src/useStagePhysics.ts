@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { computeUpperBodySegmentsFromPose } from './bodySegmentColliders'
 import { computeHeadColliderFromPose } from './headCollider'
 import { logger } from './logger'
 import type { PoseBodyLandmarks } from './poseLandmarks'
@@ -6,6 +7,7 @@ import {
   STAGE_RESIZE_POLICY,
   createStagePhysicsWorld,
   getVideoAlignedSpawnPoint,
+  type BodySegmentColliderSnapshot,
   type HeadColliderSnapshot,
   type PhysicsBodyRenderSnapshot,
 } from './stagePhysics'
@@ -173,19 +175,33 @@ export function useStagePhysics({
     return worldRef.current?.getHeadCollider() ?? null
   }, [])
 
-  const syncHeadProxyFromPose = useCallback(
+  const getBodySegmentColliders = useCallback(
+    (): readonly BodySegmentColliderSnapshot[] => {
+      return worldRef.current?.getBodySegmentColliders() ?? []
+    },
+    [],
+  )
+
+  const syncBodyProxiesFromPose = useCallback(
     (pose: PoseBodyLandmarks | null | undefined) => {
       const world = worldRef.current
       if (!world || world.isDisposed()) {
         return
       }
 
-      const spec = computeHeadColliderFromPose(
+      const headSpec = computeHeadColliderFromPose(
         pose,
         videoDimensionsRef.current,
         stageSizeRef.current,
       )
-      world.syncHeadCollider(spec)
+      world.syncHeadCollider(headSpec)
+
+      const segmentSpecs = computeUpperBodySegmentsFromPose(
+        pose,
+        videoDimensionsRef.current,
+        stageSizeRef.current,
+      )
+      world.syncBodySegmentColliders(segmentSpecs)
     },
     [],
   )
@@ -310,7 +326,8 @@ export function useStagePhysics({
     stepPhysicsAt,
     getPhysicsBodies,
     getHeadCollider,
-    syncHeadProxyFromPose,
+    getBodySegmentColliders,
+    syncBodyProxiesFromPose,
     dropStageBall,
     spawnStrokeToStage,
     dropStrokesToStage,
