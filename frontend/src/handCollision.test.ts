@@ -17,7 +17,11 @@ import {
 } from './handLandmarks'
 import { renderOverlayCanvas } from './overlayRenderer'
 import { EMPTY_POSE_TRACKING_FRAME } from './poseLandmarks'
-import { createStagePhysicsWorld } from './stagePhysics'
+import {
+  DEFAULT_MAX_PROXY_STEP_ANGLE_RAD,
+  DEFAULT_MAX_PROXY_STEP_DISPLACEMENT_PX,
+  createStagePhysicsWorld,
+} from './stagePhysics'
 import type { Point2D } from './videoGeometry'
 
 function makeHandLandmarks(
@@ -155,11 +159,11 @@ describe('moving hand proxy physics and once-per-tick updates', () => {
     expect(world.getDiagnostics().hasHandCollider).toBe(true)
     expect(world.getHandCollider()).toMatchObject({ x: 320, y: 300, angle: 0 })
 
-    // Queueing a new target does NOT jump before a fixed simulation step runs
+    // Queueing a new target within per-tick caps does NOT move before a simulation step runs
     world.queueMovingProxyTargets({
       head: null,
       segments: [],
-      hand: { x: 340, y: 260, width: 72, height: 44, angle: 0.25 },
+      hand: { x: 326, y: 292, width: 72, height: 44, angle: 0.15 },
     })
     expect(world.stepAtTimestamp(4)).toBe(false)
     expect(world.getHandCollider()).toMatchObject({ x: 320, y: 300, angle: 0 })
@@ -167,9 +171,9 @@ describe('moving hand proxy physics and once-per-tick updates', () => {
     // Once a simulation tick executes (+17ms), target position and angle are applied
     expect(world.stepAtTimestamp(21)).toBe(true)
     const updated = world.getHandCollider()
-    expect(updated?.x).toBeCloseTo(340, 4)
-    expect(updated?.y).toBeCloseTo(260, 4)
-    expect(updated?.angle).toBeCloseTo(0.25, 4)
+    expect(updated?.x).toBeCloseTo(326, 4)
+    expect(updated?.y).toBeCloseTo(292, 4)
+    expect(updated?.angle).toBeCloseTo(0.15, 4)
 
     // Tracking loss removes hand proxy immediately
     world.queueMovingProxyTargets({ head: null, segments: [], hand: null })
@@ -275,6 +279,180 @@ describe('moving hand proxy physics and once-per-tick updates', () => {
     expect(world.rebuildForResize({ width: 800, height: 600 })).toBe(true)
     expect(world.getDiagnostics().hasHandCollider).toBe(false)
     expect(world.getHandCollider()).toBeNull()
+
+    world.dispose()
+  })
+
+  it('caps per-tick linear and angular displacement across fast hand motions', () => {
+    const world = createStagePhysicsWorld({ width: 640, height: 480 })
+    let t = 0
+    world.stepAtTimestamp(t)
+
+    world.queueMovingProxyTargets({
+      head: null,
+      segments: [],
+      hand: { x: 320, y: 300, width: 72, height: 44, angle: 0 },
+    })
+
+    // Fast jump of 60px up and 0.88 rad twist (< 140px teleport threshold)
+    t += 17
+    world.queueMovingProxyTargets({
+      head: null,
+      segments: [],
+      hand: { x: 320, y: 240, width: 72, height: 44, angle: 0.88 },
+    })
+    world.stepAtTimestamp(t)
+
+    const afterTick1 = world.getHandCollider()!
+    expect(afterTick1.y).toBeCloseTo(
+      300 - DEFAULT_MAX_PROXY_STEP_DISPLACEMENT_PX,
+      4,
+    )
+    expect(afterTick1.angle).toBeCloseTo(DEFAULT_MAX_PROXY_STEP_ANGLE_RAD, 4)
+    expect(world.getDiagnostics().clampedStepCount).toBeGreaterThanOrEqual(1)
+    expect(world.getDiagnostics().constrainedJumpCount).toBe(0)
+
+    // Subsequent ticks finish closing the remaining displacement smoothly
+    for (let i = 0; i < 6; i += 1) {
+      t += 17
+      world.stepAtTimestamp(t)
+    }
+
+    const settled = world.getHandCollider()!
+    expect(settled.y).toBeCloseTo(240, 2)
+    expect(settled.angle).toBeCloseTo(0.88, 2)
+
+    world.dispose()
+  })
+
+  it('snaps large tracking teleports without imparting launch impulses to nearby objects', () => {
+    const world = createStagePhysicsWorld({ width: 640, height: 480 })
+    let t = 0
+    world.stepAtTimestamp(t)
+
+    // Start hand far away at bottom, place ball right near the teleport destination
+    world.queueMovingProxyTargets({
+      head: null,
+      segments: [],
+      hand: { x: 320, y: 450, width: 84, height: 32, angle: 0 },
+    })
+    const ball = world.spawnBall({ position: { x: 320, y: 248 }, radius: 18 })!
+
+    // Single-frame 170px teleport (> 140px threshold) directly under the ball
+    t += 17
+    world.queueMovingProxyTargets({
+      head: null,
+      segments: [],
+      hand: { x: 320, y: 280, width: 84, height: 32, angle: 0 },
+    })
+    world.stepAtTimestamp(t)
+
+    expect(world.getHandCollider()?.y).toBeCloseTo(280, 4)
+    expect(world.getDiagnostics().constrainedJumpCount).toBe(1)
+
+    let highestY = Number.POSITIVE_INFINITY
+    for (let i = 0; i < 20; i += 1) {
+      t += 17
+      world.stepAtTimestamp(t)
+      const currentBall = world.getRenderBodies().find((b) => b.id === ball.id)!
+      if (currentBall.y < highestY) {
+        highestY = currentBall.y
+      }
+    }
+
+    // Without teleport velocity, ball settles gently on top instead of blasting upward
+    expect(highestY).toBeGreaterThan(220)
+
+    world.dispose()
+  })
+
+  it('prevents extreme launches when hand sweeps fast under a falling ball', () => {
+    const world = createStagePhysicsWorld({ width: 640, height: 480 })
+    const ball = world.spawnBall({ position: { x: 320, y: 200 }, radius: 18 })!
+    world.queueMovingProxyTargets({
+      head: null,
+      segments: [],
+      hand: { x: 320, y: 310, width: 84, height: 32, angle: 0 },
+    })
+
+    let t = 0
+    world.stepAtTimestamp(t)
+    let highestY = Number.POSITIVE_INFINITY
+
+    for (let i = 0; i < 40; i += 1) {
+      t += 17
+      if (i === 12) {
+        // Sudden 84px single-frame flick upward
+        world.queueMovingProxyTargets({
+          head: null,
+          segments: [],
+          hand: { x: 320, y: 226, width: 84, height: 32, angle: 0 },
+        })
+      }
+      world.stepAtTimestamp(t)
+      const currentBall = world.getRenderBodies().find((b) => b.id === ball.id)!
+      if (currentBall.y < highestY) {
+        highestY = currentBall.y
+      }
+    }
+
+    expect(world.getDiagnostics().clampedStepCount).toBeGreaterThan(0)
+    // Deflects ball upward above spawn point yet stays well inside the stage (no off-screen blast)
+    expect(highestY).toBeLessThan(200)
+    expect(highestY).toBeGreaterThan(0)
+
+    world.dispose()
+  })
+
+  it('constrains head and arm segment jumps uniformly and resets counters on resize', () => {
+    const world = createStagePhysicsWorld({ width: 640, height: 480 })
+    let t = 0
+    world.stepAtTimestamp(t)
+
+    world.queueMovingProxyTargets({
+      head: { x: 100, y: 120, radius: 36, source: 'ears' },
+      segments: [
+        {
+          id: 'left-forearm',
+          x: 200,
+          y: 260,
+          length: 90,
+          thickness: 16,
+          angle: 0,
+        },
+      ],
+      hand: null,
+    })
+
+    // Head teleports 200px horizontally; forearm whips by 1.1 rad
+    t += 17
+    world.queueMovingProxyTargets({
+      head: { x: 300, y: 120, radius: 36, source: 'ears' },
+      segments: [
+        {
+          id: 'left-forearm',
+          x: 200,
+          y: 260,
+          length: 90,
+          thickness: 16,
+          angle: 1.1,
+        },
+      ],
+      hand: null,
+    })
+    world.stepAtTimestamp(t)
+
+    expect(world.getHeadCollider()?.x).toBeCloseTo(300, 4)
+    expect(world.getBodySegmentColliders()[0]?.angle).toBeCloseTo(
+      DEFAULT_MAX_PROXY_STEP_ANGLE_RAD,
+      4,
+    )
+    expect(world.getDiagnostics().constrainedJumpCount).toBe(1)
+    expect(world.getDiagnostics().clampedStepCount).toBe(1)
+
+    expect(world.rebuildForResize({ width: 800, height: 600 })).toBe(true)
+    expect(world.getDiagnostics().constrainedJumpCount).toBe(0)
+    expect(world.getDiagnostics().clampedStepCount).toBe(0)
 
     world.dispose()
   })

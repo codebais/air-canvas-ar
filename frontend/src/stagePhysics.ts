@@ -20,10 +20,16 @@ export const STAGE_BOUNDARY_INSET = 6
 export const STAGE_RESIZE_POLICY = 'rebuild-and-reset' as const
 export const DEFAULT_MAX_DYNAMIC_BODIES = 30
 export const DEFAULT_MAX_WORLD_PARTS = 400
+export const DEFAULT_MAX_PROXY_STEP_DISPLACEMENT_PX = 12
+export const DEFAULT_MAX_PROXY_STEP_ANGLE_RAD = 0.22
+export const DEFAULT_MAX_PROXY_TELEPORT_DISTANCE_PX = 140
 
 export interface StageWorldOptions {
   maxDynamicBodies?: number
   maxWorldParts?: number
+  maxProxyStepDisplacementPx?: number
+  maxProxyStepAngleRad?: number
+  maxProxyTeleportDistancePx?: number
 }
 
 export const PHYSICS_COLLISION_CATEGORY = {
@@ -120,22 +126,91 @@ const setBodyAngle = Matter.Body.setAngle as (
   updateVelocity?: boolean,
 ) => void
 
+interface KinematicLimits {
+  maxStepDisplacementPx: number
+  maxStepAngleRad: number
+  maxTeleportDistancePx: number
+}
+
+interface KinematicStepOutcome {
+  reachedTarget: boolean
+  wasStepClamped: boolean
+  wasTeleportConstrained: boolean
+}
+
 function advanceKinematicBodyTowards(
   body: Matter.Body,
   targetX: number,
   targetY: number,
   targetAngle: number | null,
   remainingSteps: number,
-): void {
+  limits: KinematicLimits,
+): KinematicStepOutcome {
+  const dx = targetX - body.position.x
+  const dy = targetY - body.position.y
+  const totalDistance = Math.hypot(dx, dy)
+
+  // Sudden large tracking jumps snap directly without injecting teleport velocity.
+  if (totalDistance > limits.maxTeleportDistancePx) {
+    setBodyPosition(body, { x: targetX, y: targetY }, false)
+    if (targetAngle !== null) {
+      setBodyAngle(body, targetAngle, false)
+    }
+    zeroBodyMotion(body)
+    return {
+      reachedTarget: true,
+      wasStepClamped: false,
+      wasTeleportConstrained: true,
+    }
+  }
+
   const stepFraction = remainingSteps <= 1 ? 1 : 1 / remainingSteps
-  const nextX = body.position.x + (targetX - body.position.x) * stepFraction
-  const nextY = body.position.y + (targetY - body.position.y) * stepFraction
+  let stepDx = dx * stepFraction
+  let stepDy = dy * stepFraction
+  const stepDistance = Math.hypot(stepDx, stepDy)
+  const linearClamped = stepDistance > limits.maxStepDisplacementPx
+
+  if (linearClamped && stepDistance > 0) {
+    const scale = limits.maxStepDisplacementPx / stepDistance
+    stepDx *= scale
+    stepDy *= scale
+  }
+
+  const nextX =
+    !linearClamped && remainingSteps <= 1 ? targetX : body.position.x + stepDx
+  const nextY =
+    !linearClamped && remainingSteps <= 1 ? targetY : body.position.y + stepDy
   setBodyPosition(body, { x: nextX, y: nextY }, true)
 
+  let angleClamped = false
   if (targetAngle !== null) {
+    const angleDelta = normalizeAngleDelta(targetAngle - body.angle)
+    let stepAngle = angleDelta * stepFraction
+    if (Math.abs(stepAngle) > limits.maxStepAngleRad) {
+      stepAngle = Math.sign(stepAngle) * limits.maxStepAngleRad
+      angleClamped = true
+    }
+
     const nextAngle =
-      body.angle + normalizeAngleDelta(targetAngle - body.angle) * stepFraction
+      !angleClamped && remainingSteps <= 1
+        ? targetAngle
+        : body.angle + stepAngle
     setBodyAngle(body, nextAngle, true)
+  }
+
+  const remainingLinear = Math.hypot(
+    targetX - body.position.x,
+    targetY - body.position.y,
+  )
+  const remainingAngular =
+    targetAngle !== null
+      ? Math.abs(normalizeAngleDelta(targetAngle - body.angle))
+      : 0
+
+  return {
+    reachedTarget: remainingLinear <= 0.01 && remainingAngular <= 0.001,
+    wasStepClamped: linearClamped || angleClamped,
+    wasTeleportConstrained: false,
   }
 }
 
@@ -205,6 +280,8 @@ export interface StagePhysicsDiagnostics {
   hasHeadCollider: boolean
   bodySegmentCount: number
   hasHandCollider: boolean
+  clampedStepCount: number
+  constrainedJumpCount: number
   lastFrameDeltaMs: number
   stageSize: Size2D
 }
@@ -353,6 +430,27 @@ export function createStagePhysicsWorld(
       ? Math.floor(worldOptions.maxWorldParts)
       : DEFAULT_MAX_WORLD_PARTS
 
+  const kinematicLimits: KinematicLimits = {
+    maxStepDisplacementPx:
+      worldOptions.maxProxyStepDisplacementPx !== undefined &&
+      Number.isFinite(worldOptions.maxProxyStepDisplacementPx) &&
+      worldOptions.maxProxyStepDisplacementPx > 0
+        ? worldOptions.maxProxyStepDisplacementPx
+        : DEFAULT_MAX_PROXY_STEP_DISPLACEMENT_PX,
+    maxStepAngleRad:
+      worldOptions.maxProxyStepAngleRad !== undefined &&
+      Number.isFinite(worldOptions.maxProxyStepAngleRad) &&
+      worldOptions.maxProxyStepAngleRad > 0
+        ? worldOptions.maxProxyStepAngleRad
+        : DEFAULT_MAX_PROXY_STEP_ANGLE_RAD,
+    maxTeleportDistancePx:
+      worldOptions.maxProxyTeleportDistancePx !== undefined &&
+      Number.isFinite(worldOptions.maxProxyTeleportDistancePx) &&
+      worldOptions.maxProxyTeleportDistancePx > 0
+        ? worldOptions.maxProxyTeleportDistancePx
+        : DEFAULT_MAX_PROXY_TELEPORT_DISTANCE_PX,
+  }
+
   let engine = Matter.Engine.create({
     gravity: { x: 0, y: DEFAULT_STAGE_GRAVITY_Y },
   })
@@ -377,6 +475,8 @@ export function createStagePhysicsWorld(
   let totalSubsteps = 0
   let cappedFrameCount = 0
   let evictedBodyCount = 0
+  let clampedStepCount = 0
+  let constrainedJumpCount = 0
   let resizeCount = 0
   let lastFrameDeltaMs = 0
   let disposed = false
@@ -1170,19 +1270,46 @@ export function createStagePhysicsWorld(
     }
   }
 
+  const stepQueuedKinematicProxy = (
+    body: Matter.Body,
+    targetX: number,
+    targetY: number,
+    targetAngle: number | null,
+    remainingSteps: number,
+    onReached: () => void,
+  ): void => {
+    const outcome = advanceKinematicBodyTowards(
+      body,
+      targetX,
+      targetY,
+      targetAngle,
+      remainingSteps,
+      kinematicLimits,
+    )
+    if (outcome.wasStepClamped) {
+      clampedStepCount += 1
+    }
+    if (outcome.wasTeleportConstrained) {
+      constrainedJumpCount += 1
+    }
+    if (outcome.reachedTarget) {
+      onReached()
+    }
+  }
+
   const advanceMovingProxiesForSubstep = (remainingSteps: number): void => {
     if (headProxyBody) {
       if (queuedHeadTarget) {
-        advanceKinematicBodyTowards(
+        stepQueuedKinematicProxy(
           headProxyBody,
           queuedHeadTarget.x,
           queuedHeadTarget.y,
           null,
           remainingSteps,
+          () => {
+            queuedHeadTarget = null
+          },
         )
-        if (remainingSteps <= 1) {
-          queuedHeadTarget = null
-        }
       } else {
         zeroBodyMotion(headProxyBody)
       }
@@ -1193,16 +1320,16 @@ export function createStagePhysicsWorld(
     for (const [id, entry] of bodySegments.entries()) {
       const queued = queuedSegmentTargets.get(id)
       if (queued) {
-        advanceKinematicBodyTowards(
+        stepQueuedKinematicProxy(
           entry.body,
           queued.x,
           queued.y,
           queued.angle,
           remainingSteps,
+          () => {
+            queuedSegmentTargets.delete(id)
+          },
         )
-        if (remainingSteps <= 1) {
-          queuedSegmentTargets.delete(id)
-        }
       } else {
         zeroBodyMotion(entry.body)
       }
@@ -1210,16 +1337,16 @@ export function createStagePhysicsWorld(
 
     if (handProxyBody) {
       if (queuedHandTarget) {
-        advanceKinematicBodyTowards(
+        stepQueuedKinematicProxy(
           handProxyBody,
           queuedHandTarget.x,
           queuedHandTarget.y,
           queuedHandTarget.angle,
           remainingSteps,
+          () => {
+            queuedHandTarget = null
+          },
         )
-        if (remainingSteps <= 1) {
-          queuedHandTarget = null
-        }
       } else {
         zeroBodyMotion(handProxyBody)
       }
@@ -1255,6 +1382,8 @@ export function createStagePhysicsWorld(
       hasHeadCollider: headProxyBody !== null,
       bodySegmentCount: bodySegments.size,
       hasHandCollider: handProxyBody !== null,
+      clampedStepCount,
+      constrainedJumpCount,
       lastFrameDeltaMs,
       stageSize: { ...stageSize },
     }
@@ -1308,6 +1437,8 @@ export function createStagePhysicsWorld(
     totalSubsteps = 0
     cappedFrameCount = 0
     evictedBodyCount = 0
+    clampedStepCount = 0
+    constrainedJumpCount = 0
     resizeCount += 1
 
     return true
