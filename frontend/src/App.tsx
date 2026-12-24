@@ -11,7 +11,11 @@ import {
   getBrushColorLabel,
   normalizeBrushColor,
 } from './brushSettings'
-import { EMPTY_HAND_TRACKING_FRAME, type HandTrackingFrame } from './handLandmarks'
+import {
+  EMPTY_HAND_TRACKING_FRAME,
+  type HandTrackingFrame,
+  type TrackedHand,
+} from './handLandmarks'
 import { createPinchDrawingController } from './pinchDrawingController'
 import {
   DEFAULT_MIN_POINT_DISTANCE,
@@ -24,6 +28,7 @@ import { EMPTY_POSE_TRACKING_FRAME, type PoseBodyLandmarks } from './poseLandmar
 import { PhysicsSandboxPanel } from './PhysicsSandboxPanel'
 import type {
   BodySegmentColliderSnapshot,
+  HandColliderSnapshot,
   HeadColliderSnapshot,
   PhysicsBodyRenderSnapshot,
 } from './stagePhysics'
@@ -56,9 +61,10 @@ function App() {
   const getBodySegmentCollidersRef = useRef<
     (() => readonly BodySegmentColliderSnapshot[]) | null
   >(null)
+  const getHandColliderRef = useRef<(() => HandColliderSnapshot | null) | null>(null)
   const stepPhysicsAtRef = useRef<((nowMs: number) => boolean) | null>(null)
-  const syncBodyProxiesFromPoseRef = useRef<
-    ((pose: PoseBodyLandmarks | null) => void) | null
+  const syncBodyProxiesFromTrackingRef = useRef<
+    ((pose: PoseBodyLandmarks | null, hand: TrackedHand | null) => void) | null
   >(null)
   const pinchControllerRef = useRef(createPinchDrawingController())
   const isPinchDrawingEnabledRef = useRef(isPinchDrawingEnabled)
@@ -129,6 +135,10 @@ function App() {
     return getBodySegmentCollidersRef.current?.() ?? []
   }, [])
 
+  const readHandCollider = useCallback(() => {
+    return getHandColliderRef.current?.() ?? null
+  }, [])
+
   const {
     stageRef,
     artworkCanvasRef,
@@ -148,6 +158,7 @@ function App() {
     getPhysicsBodies: readPhysicsBodies,
     getHeadCollider: readHeadCollider,
     getBodySegmentColliders: readBodySegmentColliders,
+    getHandCollider: readHandCollider,
   })
 
   useEffect(() => {
@@ -187,7 +198,7 @@ function App() {
         isPinching = pinchState.phase === 'pinching'
       }
 
-      syncBodyProxiesFromPoseRef.current?.(poseResult.frame.pose)
+      syncBodyProxiesFromTrackingRef.current?.(poseResult.frame.pose, handFrame.hand)
       stepPhysicsAtRef.current?.(nowMs)
       drawFrame({ handFrame, poseFrame: poseResult.frame, isPinching })
       return { poseInferenceMs: poseResult.inferenceMs }
@@ -218,7 +229,7 @@ function App() {
       finalizeStroke,
     })
     clearPoseFrame()
-    syncBodyProxiesFromPoseRef.current?.(null)
+    syncBodyProxiesFromTrackingRef.current?.(null, null)
     drawFrame({
       handFrame: EMPTY_HAND_TRACKING_FRAME,
       poseFrame: EMPTY_POSE_TRACKING_FRAME,
@@ -331,7 +342,8 @@ function App() {
     getPhysicsBodies,
     getHeadCollider,
     getBodySegmentColliders,
-    syncBodyProxiesFromPose,
+    getHandCollider,
+    syncBodyProxiesFromTracking,
     dropStageBall,
     spawnStrokeToStage,
     dropStrokesToStage,
@@ -351,7 +363,8 @@ function App() {
     getPhysicsBodiesRef.current = getPhysicsBodies
     getHeadColliderRef.current = getHeadCollider
     getBodySegmentCollidersRef.current = getBodySegmentColliders
-    syncBodyProxiesFromPoseRef.current = syncBodyProxiesFromPose
+    getHandColliderRef.current = getHandCollider
+    syncBodyProxiesFromTrackingRef.current = syncBodyProxiesFromTracking
     handleStrokeFinalizedRef.current = (stroke: StrokePath): boolean => {
       if (!spawnPhysicsOnReleaseRef.current) {
         return false
@@ -363,7 +376,8 @@ function App() {
     getPhysicsBodies,
     getHeadCollider,
     getBodySegmentColliders,
-    syncBodyProxiesFromPose,
+    getHandCollider,
+    syncBodyProxiesFromTracking,
     spawnStrokeToStage,
   ])
 

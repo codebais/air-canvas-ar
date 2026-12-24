@@ -4,6 +4,7 @@ import { renderOverlayCanvas } from './overlayRenderer'
 import { EMPTY_POSE_TRACKING_FRAME, type PoseTrackingFrame } from './poseLandmarks'
 import type {
   BodySegmentColliderSnapshot,
+  HandColliderSnapshot,
   HeadColliderSnapshot,
   PhysicsBodyRenderSnapshot,
 } from './stagePhysics'
@@ -25,6 +26,7 @@ export interface UseStageOverlayOptions {
   getPhysicsBodies?: () => readonly PhysicsBodyRenderSnapshot[]
   getHeadCollider?: () => HeadColliderSnapshot | null
   getBodySegmentColliders?: () => readonly BodySegmentColliderSnapshot[]
+  getHandCollider?: () => HandColliderSnapshot | null
 }
 
 export interface OverlayFrameInput {
@@ -44,6 +46,7 @@ export function useStageOverlay({
   getPhysicsBodies,
   getHeadCollider,
   getBodySegmentColliders,
+  getHandCollider,
 }: UseStageOverlayOptions) {
   const stageRef = useRef<HTMLDivElement>(null)
   const artworkCanvasRef = useRef<HTMLCanvasElement>(null)
@@ -61,6 +64,7 @@ export function useStageOverlay({
   const getPhysicsBodiesRef = useRef(getPhysicsBodies)
   const getHeadColliderRef = useRef(getHeadCollider)
   const getBodySegmentCollidersRef = useRef(getBodySegmentColliders)
+  const getHandColliderRef = useRef(getHandCollider)
   const activeStrokeRef = useRef<StrokePath | null>(null)
   const latestHandFrameRef = useRef<HandTrackingFrame>(EMPTY_HAND_TRACKING_FRAME)
   const latestPoseFrameRef = useRef<PoseTrackingFrame>(EMPTY_POSE_TRACKING_FRAME)
@@ -70,7 +74,8 @@ export function useStageOverlay({
     getPhysicsBodiesRef.current = getPhysicsBodies
     getHeadColliderRef.current = getHeadCollider
     getBodySegmentCollidersRef.current = getBodySegmentColliders
-  }, [getPhysicsBodies, getHeadCollider, getBodySegmentColliders])
+    getHandColliderRef.current = getHandCollider
+  }, [getPhysicsBodies, getHeadCollider, getBodySegmentColliders, getHandCollider])
 
   useEffect(() => {
     const stage = stageRef.current
@@ -113,6 +118,7 @@ export function useStageOverlay({
       physicsBodies: getPhysicsBodiesRef.current?.() ?? [],
       headCollider: getHeadColliderRef.current?.() ?? null,
       bodySegmentColliders: getBodySegmentCollidersRef.current?.() ?? [],
+      handCollider: getHandColliderRef.current?.() ?? null,
     })
   }, [])
 

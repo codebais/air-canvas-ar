@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { computeUpperBodySegmentsFromPose } from './bodySegmentColliders'
+import { computeHandColliderFromHand } from './handCollider'
+import type { TrackedHand } from './handLandmarks'
 import { computeHeadColliderFromPose } from './headCollider'
 import { logger } from './logger'
 import type { PoseBodyLandmarks } from './poseLandmarks'
@@ -8,6 +10,7 @@ import {
   createStagePhysicsWorld,
   getVideoAlignedSpawnPoint,
   type BodySegmentColliderSnapshot,
+  type HandColliderSnapshot,
   type HeadColliderSnapshot,
   type PhysicsBodyRenderSnapshot,
 } from './stagePhysics'
@@ -182,8 +185,15 @@ export function useStagePhysics({
     [],
   )
 
-  const syncBodyProxiesFromPose = useCallback(
-    (pose: PoseBodyLandmarks | null | undefined) => {
+  const getHandCollider = useCallback((): HandColliderSnapshot | null => {
+    return worldRef.current?.getHandCollider() ?? null
+  }, [])
+
+  const syncBodyProxiesFromTracking = useCallback(
+    (
+      pose: PoseBodyLandmarks | null | undefined,
+      hand?: TrackedHand | null,
+    ) => {
       const world = worldRef.current
       if (!world || world.isDisposed()) {
         return
@@ -194,14 +204,22 @@ export function useStagePhysics({
         videoDimensionsRef.current,
         stageSizeRef.current,
       )
-      world.syncHeadCollider(headSpec)
-
       const segmentSpecs = computeUpperBodySegmentsFromPose(
         pose,
         videoDimensionsRef.current,
         stageSizeRef.current,
       )
-      world.syncBodySegmentColliders(segmentSpecs)
+      const handSpec = computeHandColliderFromHand(
+        hand,
+        videoDimensionsRef.current,
+        stageSizeRef.current,
+      )
+
+      world.queueMovingProxyTargets({
+        head: headSpec,
+        segments: segmentSpecs,
+        hand: handSpec,
+      })
     },
     [],
   )
@@ -327,7 +345,8 @@ export function useStagePhysics({
     getPhysicsBodies,
     getHeadCollider,
     getBodySegmentColliders,
-    syncBodyProxiesFromPose,
+    getHandCollider,
+    syncBodyProxiesFromTracking,
     dropStageBall,
     spawnStrokeToStage,
     dropStrokesToStage,

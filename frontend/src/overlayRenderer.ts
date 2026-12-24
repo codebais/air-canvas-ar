@@ -4,6 +4,7 @@ import { type PoseBodyLandmarks, type PoseTrackingFrame } from './poseLandmarks'
 import {
   renderPhysicsBodies,
   type BodySegmentColliderSnapshot,
+  type HandColliderSnapshot,
   type HeadColliderSnapshot,
   type PhysicsBodyRenderSnapshot,
 } from './stagePhysics'
@@ -41,6 +42,7 @@ export interface OverlayRenderOptions {
   physicsBodies?: readonly PhysicsBodyRenderSnapshot[]
   headCollider?: HeadColliderSnapshot | null
   bodySegmentColliders?: readonly BodySegmentColliderSnapshot[]
+  handCollider?: HandColliderSnapshot | null
 }
 
 const POSE_POINT_STYLES: Array<{
@@ -136,6 +138,7 @@ export function renderOverlayCanvas(
     physicsBodies = [],
     headCollider = null,
     bodySegmentColliders = [],
+    handCollider = null,
   } = options
 
   const ctx = prepareCanvas2D(canvas, stageSize)
@@ -211,6 +214,22 @@ export function renderOverlayCanvas(
       )
       ctx.restore()
     }
+    ctx.restore()
+  }
+
+  if (showBodyColliders && handCollider) {
+    ctx.save()
+    ctx.setLineDash([6, 4])
+    ctx.lineWidth = 2
+    ctx.strokeStyle = '#f59e0b'
+    ctx.translate(handCollider.x, handCollider.y)
+    ctx.rotate(handCollider.angle)
+    ctx.strokeRect(
+      -handCollider.width / 2,
+      -handCollider.height / 2,
+      handCollider.width,
+      handCollider.height,
+    )
     ctx.restore()
   }
 }

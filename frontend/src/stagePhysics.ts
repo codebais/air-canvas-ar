@@ -65,6 +65,30 @@ export interface BodySegmentColliderSnapshot {
   angle: number
 }
 
+export interface HandColliderInput {
+  x: number
+  y: number
+  width: number
+  height: number
+  angle: number
+  handedness?: string
+}
+
+export interface HandColliderSnapshot {
+  x: number
+  y: number
+  width: number
+  height: number
+  angle: number
+  handedness?: string
+}
+
+export interface MovingProxyTargetsInput {
+  head: HeadColliderInput | null
+  segments: readonly BodySegmentColliderInput[]
+  hand: HandColliderInput | null
+}
+
 function applyCollisionFilter(
   body: Matter.Body,
   filter: Matter.ICollisionFilter,
@@ -72,6 +96,57 @@ function applyCollisionFilter(
   body.collisionFilter = { ...filter }
   for (const part of body.parts) {
     part.collisionFilter = { ...filter }
+  }
+}
+
+function normalizeAngleDelta(delta: number): number {
+  let wrapped = (delta + Math.PI) % (Math.PI * 2)
+  if (wrapped < 0) {
+    wrapped += Math.PI * 2
+  }
+  return wrapped - Math.PI
+}
+
+// @types/matter-js omits the 3rd updateVelocity?: boolean argument supported by matter-js runtime.
+const setBodyPosition = Matter.Body.setPosition as (
+  body: Matter.Body,
+  position: Matter.Vector,
+  updateVelocity?: boolean,
+) => void
+
+const setBodyAngle = Matter.Body.setAngle as (
+  body: Matter.Body,
+  angle: number,
+  updateVelocity?: boolean,
+) => void
+
+function advanceKinematicBodyTowards(
+  body: Matter.Body,
+  targetX: number,
+  targetY: number,
+  targetAngle: number | null,
+  remainingSteps: number,
+): void {
+  const stepFraction = remainingSteps <= 1 ? 1 : 1 / remainingSteps
+  const nextX = body.position.x + (targetX - body.position.x) * stepFraction
+  const nextY = body.position.y + (targetY - body.position.y) * stepFraction
+  setBodyPosition(body, { x: nextX, y: nextY }, true)
+
+  if (targetAngle !== null) {
+    const nextAngle =
+      body.angle + normalizeAngleDelta(targetAngle - body.angle) * stepFraction
+    setBodyAngle(body, nextAngle, true)
+  }
+}
+
+function zeroBodyMotion(body: Matter.Body): void {
+  if (
+    body.velocity.x !== 0 ||
+    body.velocity.y !== 0 ||
+    body.angularVelocity !== 0
+  ) {
+    Matter.Body.setVelocity(body, { x: 0, y: 0 })
+    Matter.Body.setAngularVelocity(body, 0)
   }
 }
 
@@ -129,6 +204,7 @@ export interface StagePhysicsDiagnostics {
   resizeCount: number
   hasHeadCollider: boolean
   bodySegmentCount: number
+  hasHandCollider: boolean
   lastFrameDeltaMs: number
   stageSize: Size2D
 }
@@ -289,6 +365,13 @@ export function createStagePhysicsWorld(
     BodySegmentId,
     { body: Matter.Body; width: number; height: number }
   >()
+  let handProxyBody: Matter.Body | null = null
+  let handProxyWidth = 0
+  let handProxyHeight = 0
+  let handProxyHandedness: string | undefined
+  let queuedHeadTarget: HeadColliderInput | null = null
+  const queuedSegmentTargets = new Map<BodySegmentId, BodySegmentColliderInput>()
+  let queuedHandTarget: HandColliderInput | null = null
   let lastTimestampMs: number | null = null
   let accumulatorMs = 0
   let totalSubsteps = 0
@@ -658,6 +741,7 @@ export function createStagePhysicsWorld(
     }
 
     for (let i = 0; i < timing.stepsToRun; i += 1) {
+      advanceMovingProxiesForSubstep(timing.stepsToRun - i)
       Matter.Engine.update(engine, FIXED_TIMESTEP_MS)
       totalSubsteps += 1
     }
@@ -720,6 +804,52 @@ export function createStagePhysicsWorld(
     return snapshots
   }
 
+  const removeHeadProxy = (): void => {
+    queuedHeadTarget = null
+    if (headProxyBody) {
+      Matter.Composite.remove(engine.world, headProxyBody)
+      headProxyBody = null
+      headProxyRadius = 0
+      headProxySource = undefined
+    }
+  }
+
+  const isValidHeadSpec = (
+    spec: HeadColliderInput | null,
+  ): spec is HeadColliderInput => {
+    return (
+      spec !== null &&
+      Number.isFinite(spec.x) &&
+      Number.isFinite(spec.y) &&
+      Number.isFinite(spec.radius) &&
+      spec.radius > 0
+    )
+  }
+
+  const createOrRebuildHeadProxy = (spec: HeadColliderInput): void => {
+    if (headProxyBody) {
+      Matter.Composite.remove(engine.world, headProxyBody)
+    }
+
+    headProxyBody = Matter.Bodies.circle(spec.x, spec.y, spec.radius, {
+      isStatic: true,
+      restitution: 0.65,
+      friction: 0.15,
+      label: 'pose-head-proxy',
+      collisionFilter: {
+        category: PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
+        mask:
+          PHYSICS_COLLISION_CATEGORY.STROKE |
+          PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+        group: 0,
+      },
+    })
+    headProxyRadius = spec.radius
+    headProxySource = spec.source
+    queuedHeadTarget = null
+    Matter.Composite.add(engine.world, headProxyBody)
+  }
+
   const syncHeadCollider = (
     spec: HeadColliderInput | null,
   ): HeadColliderSnapshot | null => {
@@ -727,19 +857,9 @@ export function createStagePhysicsWorld(
       return null
     }
 
-    if (
-      !spec ||
-      !Number.isFinite(spec.x) ||
-      !Number.isFinite(spec.y) ||
-      !Number.isFinite(spec.radius) ||
-      spec.radius <= 0
-    ) {
-      if (headProxyBody) {
-        Matter.Composite.remove(engine.world, headProxyBody)
-        headProxyBody = null
-        headProxyRadius = 0
-        headProxySource = undefined
-      }
+    queuedHeadTarget = null
+    if (!isValidHeadSpec(spec)) {
+      removeHeadProxy()
       return null
     }
 
@@ -747,28 +867,10 @@ export function createStagePhysicsWorld(
       !headProxyBody || Math.abs(spec.radius - headProxyRadius) > 1.5
 
     if (needsRebuild) {
-      if (headProxyBody) {
-        Matter.Composite.remove(engine.world, headProxyBody)
-      }
-
-      headProxyBody = Matter.Bodies.circle(spec.x, spec.y, spec.radius, {
-        isStatic: true,
-        restitution: 0.65,
-        friction: 0.15,
-        label: 'pose-head-proxy',
-        collisionFilter: {
-          category: PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
-          mask:
-            PHYSICS_COLLISION_CATEGORY.STROKE |
-            PHYSICS_COLLISION_CATEGORY.TEST_BALL,
-          group: 0,
-        },
-      })
-      headProxyRadius = spec.radius
-      headProxySource = spec.source
-      Matter.Composite.add(engine.world, headProxyBody)
+      createOrRebuildHeadProxy(spec)
     } else if (headProxyBody) {
       Matter.Body.setPosition(headProxyBody, { x: spec.x, y: spec.y })
+      zeroBodyMotion(headProxyBody)
       headProxySource = spec.source
     }
 
@@ -795,6 +897,53 @@ export function createStagePhysicsWorld(
     }
   }
 
+  const isValidSegmentSpec = (seg: BodySegmentColliderInput): boolean => {
+    return (
+      Number.isFinite(seg.x) &&
+      Number.isFinite(seg.y) &&
+      Number.isFinite(seg.length) &&
+      Number.isFinite(seg.thickness) &&
+      Number.isFinite(seg.angle) &&
+      seg.length > 0 &&
+      seg.thickness > 0
+    )
+  }
+
+  const createOrRebuildSegmentProxy = (seg: BodySegmentColliderInput): void => {
+    const existing = bodySegments.get(seg.id)
+    if (existing) {
+      Matter.Composite.remove(engine.world, existing.body)
+    }
+
+    const rectBody = Matter.Bodies.rectangle(
+      seg.x,
+      seg.y,
+      seg.length,
+      seg.thickness,
+      {
+        isStatic: true,
+        angle: seg.angle,
+        restitution: 0.6,
+        friction: 0.15,
+        label: `pose-${seg.id}`,
+        collisionFilter: {
+          category: PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
+          mask:
+            PHYSICS_COLLISION_CATEGORY.STROKE |
+            PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+          group: 0,
+        },
+      },
+    )
+    Matter.Composite.add(engine.world, rectBody)
+    bodySegments.set(seg.id, {
+      body: rectBody,
+      width: seg.length,
+      height: seg.thickness,
+    })
+    queuedSegmentTargets.delete(seg.id)
+  }
+
   const syncBodySegmentColliders = (
     segments: readonly BodySegmentColliderInput[],
   ): BodySegmentColliderSnapshot[] => {
@@ -802,18 +951,11 @@ export function createStagePhysicsWorld(
       return []
     }
 
+    queuedSegmentTargets.clear()
     const activeIds = new Set<BodySegmentId>()
 
     for (const seg of segments) {
-      if (
-        !Number.isFinite(seg.x) ||
-        !Number.isFinite(seg.y) ||
-        !Number.isFinite(seg.length) ||
-        !Number.isFinite(seg.thickness) ||
-        !Number.isFinite(seg.angle) ||
-        seg.length <= 0 ||
-        seg.thickness <= 0
-      ) {
+      if (!isValidSegmentSpec(seg)) {
         continue
       }
 
@@ -825,39 +967,11 @@ export function createStagePhysicsWorld(
         Math.abs(seg.thickness - existing.height) > 2
 
       if (needsRebuild) {
-        if (existing) {
-          Matter.Composite.remove(engine.world, existing.body)
-        }
-
-        const rectBody = Matter.Bodies.rectangle(
-          seg.x,
-          seg.y,
-          seg.length,
-          seg.thickness,
-          {
-            isStatic: true,
-            angle: seg.angle,
-            restitution: 0.6,
-            friction: 0.15,
-            label: `pose-${seg.id}`,
-            collisionFilter: {
-              category: PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
-              mask:
-                PHYSICS_COLLISION_CATEGORY.STROKE |
-                PHYSICS_COLLISION_CATEGORY.TEST_BALL,
-              group: 0,
-            },
-          },
-        )
-        Matter.Composite.add(engine.world, rectBody)
-        bodySegments.set(seg.id, {
-          body: rectBody,
-          width: seg.length,
-          height: seg.thickness,
-        })
+        createOrRebuildSegmentProxy(seg)
       } else if (existing) {
         Matter.Body.setPosition(existing.body, { x: seg.x, y: seg.y })
         Matter.Body.setAngle(existing.body, seg.angle)
+        zeroBodyMotion(existing.body)
       }
     }
 
@@ -890,6 +1004,230 @@ export function createStagePhysicsWorld(
     return snapshots
   }
 
+  const removeHandProxy = (): void => {
+    queuedHandTarget = null
+    if (handProxyBody) {
+      Matter.Composite.remove(engine.world, handProxyBody)
+      handProxyBody = null
+      handProxyWidth = 0
+      handProxyHeight = 0
+      handProxyHandedness = undefined
+    }
+  }
+
+  const isValidHandSpec = (
+    spec: HandColliderInput | null,
+  ): spec is HandColliderInput => {
+    return (
+      spec !== null &&
+      Number.isFinite(spec.x) &&
+      Number.isFinite(spec.y) &&
+      Number.isFinite(spec.width) &&
+      Number.isFinite(spec.height) &&
+      Number.isFinite(spec.angle) &&
+      spec.width > 0 &&
+      spec.height > 0
+    )
+  }
+
+  const createOrRebuildHandProxy = (spec: HandColliderInput): void => {
+    if (handProxyBody) {
+      Matter.Composite.remove(engine.world, handProxyBody)
+    }
+
+    handProxyBody = Matter.Bodies.rectangle(
+      spec.x,
+      spec.y,
+      spec.width,
+      spec.height,
+      {
+        isStatic: true,
+        angle: spec.angle,
+        restitution: 0.65,
+        friction: 0.15,
+        label: 'hand-palm-proxy',
+        collisionFilter: {
+          category: PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
+          mask:
+            PHYSICS_COLLISION_CATEGORY.STROKE |
+            PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+          group: 0,
+        },
+      },
+    )
+    handProxyWidth = spec.width
+    handProxyHeight = spec.height
+    handProxyHandedness = spec.handedness
+    queuedHandTarget = null
+    Matter.Composite.add(engine.world, handProxyBody)
+  }
+
+  const getHandCollider = (): HandColliderSnapshot | null => {
+    if (disposed || !handProxyBody) {
+      return null
+    }
+
+    return {
+      x: handProxyBody.position.x,
+      y: handProxyBody.position.y,
+      width: handProxyWidth,
+      height: handProxyHeight,
+      angle: handProxyBody.angle,
+      handedness: handProxyHandedness,
+    }
+  }
+
+  const syncHandCollider = (
+    spec: HandColliderInput | null,
+  ): HandColliderSnapshot | null => {
+    if (disposed) {
+      return null
+    }
+
+    queuedHandTarget = null
+    if (!isValidHandSpec(spec)) {
+      removeHandProxy()
+      return null
+    }
+
+    const needsRebuild =
+      !handProxyBody ||
+      Math.abs(spec.width - handProxyWidth) > 3 ||
+      Math.abs(spec.height - handProxyHeight) > 3
+
+    if (needsRebuild) {
+      createOrRebuildHandProxy(spec)
+    } else if (handProxyBody) {
+      Matter.Body.setPosition(handProxyBody, { x: spec.x, y: spec.y })
+      Matter.Body.setAngle(handProxyBody, spec.angle)
+      zeroBodyMotion(handProxyBody)
+      handProxyHandedness = spec.handedness
+    }
+
+    return getHandCollider()
+  }
+
+  /**
+   * Queues latest body/hand targets while updating existence or major size changes immediately.
+   * Position and angle updates on live proxies apply inside stepAtTimestamp once per simulation tick.
+   */
+  const queueMovingProxyTargets = (targets: MovingProxyTargetsInput): void => {
+    if (disposed) {
+      return
+    }
+
+    if (!isValidHeadSpec(targets.head)) {
+      removeHeadProxy()
+    } else if (
+      !headProxyBody ||
+      Math.abs(targets.head.radius - headProxyRadius) > 1.5
+    ) {
+      createOrRebuildHeadProxy(targets.head)
+    } else {
+      headProxySource = targets.head.source
+      queuedHeadTarget = targets.head
+    }
+
+    const activeSegmentIds = new Set<BodySegmentId>()
+    for (const seg of targets.segments) {
+      if (!isValidSegmentSpec(seg)) {
+        continue
+      }
+
+      activeSegmentIds.add(seg.id)
+      const existing = bodySegments.get(seg.id)
+      const needsRebuild =
+        !existing ||
+        Math.abs(seg.length - existing.width) > 3 ||
+        Math.abs(seg.thickness - existing.height) > 2
+
+      if (needsRebuild) {
+        createOrRebuildSegmentProxy(seg)
+      } else {
+        queuedSegmentTargets.set(seg.id, seg)
+      }
+    }
+
+    for (const [id, existing] of bodySegments.entries()) {
+      if (!activeSegmentIds.has(id)) {
+        Matter.Composite.remove(engine.world, existing.body)
+        bodySegments.delete(id)
+        queuedSegmentTargets.delete(id)
+      }
+    }
+
+    if (!isValidHandSpec(targets.hand)) {
+      removeHandProxy()
+    } else if (
+      !handProxyBody ||
+      Math.abs(targets.hand.width - handProxyWidth) > 3 ||
+      Math.abs(targets.hand.height - handProxyHeight) > 3
+    ) {
+      createOrRebuildHandProxy(targets.hand)
+    } else {
+      handProxyHandedness = targets.hand.handedness
+      queuedHandTarget = targets.hand
+    }
+  }
+
+  const advanceMovingProxiesForSubstep = (remainingSteps: number): void => {
+    if (headProxyBody) {
+      if (queuedHeadTarget) {
+        advanceKinematicBodyTowards(
+          headProxyBody,
+          queuedHeadTarget.x,
+          queuedHeadTarget.y,
+          null,
+          remainingSteps,
+        )
+        if (remainingSteps <= 1) {
+          queuedHeadTarget = null
+        }
+      } else {
+        zeroBodyMotion(headProxyBody)
+      }
+    } else {
+      queuedHeadTarget = null
+    }
+
+    for (const [id, entry] of bodySegments.entries()) {
+      const queued = queuedSegmentTargets.get(id)
+      if (queued) {
+        advanceKinematicBodyTowards(
+          entry.body,
+          queued.x,
+          queued.y,
+          queued.angle,
+          remainingSteps,
+        )
+        if (remainingSteps <= 1) {
+          queuedSegmentTargets.delete(id)
+        }
+      } else {
+        zeroBodyMotion(entry.body)
+      }
+    }
+
+    if (handProxyBody) {
+      if (queuedHandTarget) {
+        advanceKinematicBodyTowards(
+          handProxyBody,
+          queuedHandTarget.x,
+          queuedHandTarget.y,
+          queuedHandTarget.angle,
+          remainingSteps,
+        )
+        if (remainingSteps <= 1) {
+          queuedHandTarget = null
+        }
+      } else {
+        zeroBodyMotion(handProxyBody)
+      }
+    } else {
+      queuedHandTarget = null
+    }
+  }
+
   const getDiagnostics = (): StagePhysicsDiagnostics => {
     let dynamicBodyCount = 0
     let dynamicPartCount = 0
@@ -916,6 +1254,7 @@ export function createStagePhysicsWorld(
       resizeCount,
       hasHeadCollider: headProxyBody !== null,
       bodySegmentCount: bodySegments.size,
+      hasHandCollider: handProxyBody !== null,
       lastFrameDeltaMs,
       stageSize: { ...stageSize },
     }
@@ -950,6 +1289,13 @@ export function createStagePhysicsWorld(
     headProxyRadius = 0
     headProxySource = undefined
     bodySegments.clear()
+    handProxyBody = null
+    handProxyWidth = 0
+    handProxyHeight = 0
+    handProxyHandedness = undefined
+    queuedHeadTarget = null
+    queuedSegmentTargets.clear()
+    queuedHandTarget = null
     Matter.Composite.clear(engine.world, false)
     Matter.Engine.clear(engine)
 
@@ -977,6 +1323,13 @@ export function createStagePhysicsWorld(
     headProxyRadius = 0
     headProxySource = undefined
     bodySegments.clear()
+    handProxyBody = null
+    handProxyWidth = 0
+    handProxyHeight = 0
+    handProxyHandedness = undefined
+    queuedHeadTarget = null
+    queuedSegmentTargets.clear()
+    queuedHandTarget = null
     Matter.Composite.clear(engine.world, false)
     Matter.Engine.clear(engine)
     disposed = true
@@ -999,6 +1352,9 @@ export function createStagePhysicsWorld(
     getHeadCollider,
     syncBodySegmentColliders,
     getBodySegmentColliders,
+    syncHandCollider,
+    getHandCollider,
+    queueMovingProxyTargets,
     stepAtTimestamp,
     resetTiming,
     rebuildForResize,
