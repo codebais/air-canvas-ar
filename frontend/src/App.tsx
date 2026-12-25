@@ -64,8 +64,9 @@ function App() {
   const getHandColliderRef = useRef<(() => HandColliderSnapshot | null) | null>(null)
   const stepPhysicsAtRef = useRef<((nowMs: number) => boolean) | null>(null)
   const syncBodyProxiesFromTrackingRef = useRef<
-    ((pose: PoseBodyLandmarks | null, hand: TrackedHand | null) => void) | null
+    ((pose: PoseBodyLandmarks | null, hand: TrackedHand | null, nowMs?: number) => void) | null
   >(null)
+  const clearTrackingProxiesRef = useRef<(() => void) | null>(null)
   const pinchControllerRef = useRef(createPinchDrawingController())
   const isPinchDrawingEnabledRef = useRef(isPinchDrawingEnabled)
   const spawnPhysicsOnReleaseRef = useRef(spawnPhysicsOnRelease)
@@ -198,7 +199,11 @@ function App() {
         isPinching = pinchState.phase === 'pinching'
       }
 
-      syncBodyProxiesFromTrackingRef.current?.(poseResult.frame.pose, handFrame.hand)
+      syncBodyProxiesFromTrackingRef.current?.(
+        poseResult.frame.pose,
+        handFrame.hand,
+        nowMs,
+      )
       stepPhysicsAtRef.current?.(nowMs)
       drawFrame({ handFrame, poseFrame: poseResult.frame, isPinching })
       return { poseInferenceMs: poseResult.inferenceMs }
@@ -229,7 +234,7 @@ function App() {
       finalizeStroke,
     })
     clearPoseFrame()
-    syncBodyProxiesFromTrackingRef.current?.(null, null)
+    clearTrackingProxiesRef.current?.()
     drawFrame({
       handFrame: EMPTY_HAND_TRACKING_FRAME,
       poseFrame: EMPTY_POSE_TRACKING_FRAME,
@@ -344,6 +349,7 @@ function App() {
     getBodySegmentColliders,
     getHandCollider,
     syncBodyProxiesFromTracking,
+    clearTrackingProxies,
     dropStageBall,
     spawnStrokeToStage,
     dropStrokesToStage,
@@ -365,6 +371,7 @@ function App() {
     getBodySegmentCollidersRef.current = getBodySegmentColliders
     getHandColliderRef.current = getHandCollider
     syncBodyProxiesFromTrackingRef.current = syncBodyProxiesFromTracking
+    clearTrackingProxiesRef.current = clearTrackingProxies
     handleStrokeFinalizedRef.current = (stroke: StrokePath): boolean => {
       if (!spawnPhysicsOnReleaseRef.current) {
         return false
@@ -378,6 +385,7 @@ function App() {
     getBodySegmentColliders,
     getHandCollider,
     syncBodyProxiesFromTracking,
+    clearTrackingProxies,
     spawnStrokeToStage,
   ])
 

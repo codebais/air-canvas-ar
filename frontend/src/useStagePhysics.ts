@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { computeUpperBodySegmentsFromPose } from './bodySegmentColliders'
-import { computeHandColliderFromHand } from './handCollider'
+import { createColliderActivationController } from './colliderActivation'
 import type { TrackedHand } from './handLandmarks'
-import { computeHeadColliderFromPose } from './headCollider'
 import { logger } from './logger'
 import type { PoseBodyLandmarks } from './poseLandmarks'
 import {
@@ -32,6 +30,7 @@ export function useStagePhysics({
   onOverlayNeedsDraw,
 }: UseStagePhysicsOptions) {
   const worldRef = useRef<ReturnType<typeof createStagePhysicsWorld> | null>(null)
+  const activationControllerRef = useRef(createColliderActivationController())
   const rafIdRef = useRef<number | null>(null)
   const physicsStatsRef = useRef<HTMLParagraphElement>(null)
   const lastUiUpdateMsRef = useRef(0)
@@ -83,6 +82,7 @@ export function useStagePhysics({
 
     const previousSize = worldRef.current.getDiagnostics().stageSize
     if (worldRef.current.rebuildForResize(stageSize)) {
+      activationControllerRef.current.reset()
       logger.info('physics.world.rebuilt_on_resize', {
         policy: STAGE_RESIZE_POLICY,
         fromWidth: previousSize.width,
@@ -98,11 +98,13 @@ export function useStagePhysics({
   }, [stageSize, updateTelemetryText])
 
   useEffect(() => {
+    const activationController = activationControllerRef.current
     return () => {
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current)
         rafIdRef.current = null
       }
+      activationController.reset()
       worldRef.current?.dispose()
       worldRef.current = null
     }
@@ -120,6 +122,7 @@ export function useStagePhysics({
       }
 
       const hadDynamicBefore = world.getDiagnostics().dynamicBodyCount > 0
+      const staleBefore = world.getDiagnostics().staleColliderRemovalCount
       const stepped = world.stepAtTimestamp(nowMs)
       const pruned = world.pruneOffstageDynamicBodies()
       const diag = world.getDiagnostics()
@@ -135,7 +138,11 @@ export function useStagePhysics({
         updateTelemetryText(nowMs)
       }
 
-      return stepped || (hadDynamicBefore && pruned > 0)
+      return (
+        stepped ||
+        (hadDynamicBefore && pruned > 0) ||
+        diag.staleColliderRemovalCount > staleBefore
+      )
     },
     [updateTelemetryText],
   )
@@ -193,36 +200,37 @@ export function useStagePhysics({
     (
       pose: PoseBodyLandmarks | null | undefined,
       hand?: TrackedHand | null,
+      nowMs = performance.now(),
     ) => {
       const world = worldRef.current
       if (!world || world.isDisposed()) {
         return
       }
 
-      const headSpec = computeHeadColliderFromPose(
+      const activated = activationControllerRef.current.step({
         pose,
-        videoDimensionsRef.current,
-        stageSizeRef.current,
-      )
-      const segmentSpecs = computeUpperBodySegmentsFromPose(
-        pose,
-        videoDimensionsRef.current,
-        stageSizeRef.current,
-      )
-      const handSpec = computeHandColliderFromHand(
         hand,
-        videoDimensionsRef.current,
-        stageSizeRef.current,
-      )
-
-      world.queueMovingProxyTargets({
-        head: headSpec,
-        segments: segmentSpecs,
-        hand: handSpec,
+        videoDimensions: videoDimensionsRef.current,
+        stageSize: stageSizeRef.current,
+        nowMs,
       })
+
+      world.queueMovingProxyTargets(
+        {
+          head: activated.head,
+          segments: activated.segments,
+          hand: activated.hand,
+        },
+        nowMs,
+      )
     },
     [],
   )
+
+  const clearTrackingProxies = useCallback(() => {
+    activationControllerRef.current.reset()
+    worldRef.current?.clearTrackingColliders()
+  }, [])
 
   const dropStageBall = useCallback(() => {
     const currentStage = stageSizeRef.current
@@ -347,6 +355,7 @@ export function useStagePhysics({
     getBodySegmentColliders,
     getHandCollider,
     syncBodyProxiesFromTracking,
+    clearTrackingProxies,
     dropStageBall,
     spawnStrokeToStage,
     dropStrokesToStage,

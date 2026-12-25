@@ -20,9 +20,15 @@ export const STAGE_BOUNDARY_INSET = 6
 export const STAGE_RESIZE_POLICY = 'rebuild-and-reset' as const
 export const DEFAULT_MAX_DYNAMIC_BODIES = 30
 export const DEFAULT_MAX_WORLD_PARTS = 400
-export const DEFAULT_MAX_PROXY_STEP_DISPLACEMENT_PX = 12
-export const DEFAULT_MAX_PROXY_STEP_ANGLE_RAD = 0.22
+export const DEFAULT_MAX_PROXY_STEP_DISPLACEMENT_PX = 10
+export const DEFAULT_MAX_PROXY_STEP_ANGLE_RAD = 0.18
 export const DEFAULT_MAX_PROXY_TELEPORT_DISTANCE_PX = 140
+export const PROXY_JITTER_DEADBAND_PX = 0.6
+export const PROXY_ANGLE_DEADBAND_RAD = 0.008
+export const DEFAULT_PROXY_STALE_TIMEOUT_MS = 250
+export const DEFAULT_POSITION_ITERATIONS = 8
+export const DEFAULT_VELOCITY_ITERATIONS = 6
+export const BODY_COLLIDER_GROUP = -1
 
 export interface StageWorldOptions {
   maxDynamicBodies?: number
@@ -30,6 +36,7 @@ export interface StageWorldOptions {
   maxProxyStepDisplacementPx?: number
   maxProxyStepAngleRad?: number
   maxProxyTeleportDistancePx?: number
+  staleProxyTimeoutMs?: number
 }
 
 export const PHYSICS_COLLISION_CATEGORY = {
@@ -38,6 +45,14 @@ export const PHYSICS_COLLISION_CATEGORY = {
   TEST_BALL: 0x0004,
   BODY_COLLIDER: 0x0008,
 } as const
+
+// Negative group prevents proxy-proxy overlap checks; mask restricts contact to dynamic objects.
+export const BODY_COLLIDER_COLLISION_FILTER: Matter.ICollisionFilter = {
+  category: PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
+  mask:
+    PHYSICS_COLLISION_CATEGORY.STROKE | PHYSICS_COLLISION_CATEGORY.TEST_BALL,
+  group: BODY_COLLIDER_GROUP,
+}
 
 export interface HeadColliderInput {
   x: number
@@ -149,6 +164,20 @@ function advanceKinematicBodyTowards(
   const dx = targetX - body.position.x
   const dy = targetY - body.position.y
   const totalDistance = Math.hypot(dx, dy)
+  const rawAngleDelta =
+    targetAngle !== null ? normalizeAngleDelta(targetAngle - body.angle) : 0
+
+  if (
+    totalDistance < PROXY_JITTER_DEADBAND_PX &&
+    Math.abs(rawAngleDelta) < PROXY_ANGLE_DEADBAND_RAD
+  ) {
+    zeroBodyMotion(body)
+    return {
+      reachedTarget: true,
+      wasStepClamped: false,
+      wasTeleportConstrained: false,
+    }
+  }
 
   // Sudden large tracking jumps snap directly without injecting teleport velocity.
   if (totalDistance > limits.maxTeleportDistancePx) {
@@ -168,7 +197,7 @@ function advanceKinematicBodyTowards(
   let stepDx = dx * stepFraction
   let stepDy = dy * stepFraction
   const stepDistance = Math.hypot(stepDx, stepDy)
-  const linearClamped = stepDistance > limits.maxStepDisplacementPx
+  const linearClamped = stepDistance > limits.maxStepDisplacementPx + 1e-6
 
   if (linearClamped && stepDistance > 0) {
     const scale = limits.maxStepDisplacementPx / stepDistance
@@ -184,9 +213,8 @@ function advanceKinematicBodyTowards(
 
   let angleClamped = false
   if (targetAngle !== null) {
-    const angleDelta = normalizeAngleDelta(targetAngle - body.angle)
-    let stepAngle = angleDelta * stepFraction
-    if (Math.abs(stepAngle) > limits.maxStepAngleRad) {
+    let stepAngle = rawAngleDelta * stepFraction
+    if (Math.abs(stepAngle) > limits.maxStepAngleRad + 1e-6) {
       stepAngle = Math.sign(stepAngle) * limits.maxStepAngleRad
       angleClamped = true
     }
@@ -212,6 +240,14 @@ function advanceKinematicBodyTowards(
     wasStepClamped: linearClamped || angleClamped,
     wasTeleportConstrained: false,
   }
+}
+
+function createConfiguredEngine(): Matter.Engine {
+  return Matter.Engine.create({
+    gravity: { x: 0, y: DEFAULT_STAGE_GRAVITY_Y },
+    positionIterations: DEFAULT_POSITION_ITERATIONS,
+    velocityIterations: DEFAULT_VELOCITY_ITERATIONS,
+  })
 }
 
 function zeroBodyMotion(body: Matter.Body): void {
@@ -280,8 +316,10 @@ export interface StagePhysicsDiagnostics {
   hasHeadCollider: boolean
   bodySegmentCount: number
   hasHandCollider: boolean
+  trackingColliderCount: number
   clampedStepCount: number
   constrainedJumpCount: number
+  staleColliderRemovalCount: number
   lastFrameDeltaMs: number
   stageSize: Size2D
 }
@@ -451,9 +489,14 @@ export function createStagePhysicsWorld(
         : DEFAULT_MAX_PROXY_TELEPORT_DISTANCE_PX,
   }
 
-  let engine = Matter.Engine.create({
-    gravity: { x: 0, y: DEFAULT_STAGE_GRAVITY_Y },
-  })
+  const staleProxyTimeoutMs =
+    worldOptions.staleProxyTimeoutMs !== undefined &&
+    Number.isFinite(worldOptions.staleProxyTimeoutMs) &&
+    worldOptions.staleProxyTimeoutMs >= 0
+      ? worldOptions.staleProxyTimeoutMs
+      : DEFAULT_PROXY_STALE_TIMEOUT_MS
+
+  let engine = createConfiguredEngine()
 
   const trackedBodies = new Map<number, TrackedBodyMeta>()
   let headProxyBody: Matter.Body | null = null
@@ -477,6 +520,8 @@ export function createStagePhysicsWorld(
   let evictedBodyCount = 0
   let clampedStepCount = 0
   let constrainedJumpCount = 0
+  let staleColliderRemovalCount = 0
+  let lastProxySyncMs: number | null = null
   let resizeCount = 0
   let lastFrameDeltaMs = 0
   let disposed = false
@@ -840,6 +885,19 @@ export function createStagePhysicsWorld(
       return false
     }
 
+    if (
+      staleProxyTimeoutMs > 0 &&
+      lastProxySyncMs !== null &&
+      nowMs - lastProxySyncMs > staleProxyTimeoutMs
+    ) {
+      if (headProxyBody || bodySegments.size > 0 || handProxyBody) {
+        clearTrackingColliders()
+        staleColliderRemovalCount += 1
+      } else {
+        lastProxySyncMs = null
+      }
+    }
+
     for (let i = 0; i < timing.stepsToRun; i += 1) {
       advanceMovingProxiesForSubstep(timing.stepsToRun - i)
       Matter.Engine.update(engine, FIXED_TIMESTEP_MS)
@@ -936,13 +994,7 @@ export function createStagePhysicsWorld(
       restitution: 0.65,
       friction: 0.15,
       label: 'pose-head-proxy',
-      collisionFilter: {
-        category: PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
-        mask:
-          PHYSICS_COLLISION_CATEGORY.STROKE |
-          PHYSICS_COLLISION_CATEGORY.TEST_BALL,
-        group: 0,
-      },
+      collisionFilter: { ...BODY_COLLIDER_COLLISION_FILTER },
     })
     headProxyRadius = spec.radius
     headProxySource = spec.source
@@ -1026,13 +1078,7 @@ export function createStagePhysicsWorld(
         restitution: 0.6,
         friction: 0.15,
         label: `pose-${seg.id}`,
-        collisionFilter: {
-          category: PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
-          mask:
-            PHYSICS_COLLISION_CATEGORY.STROKE |
-            PHYSICS_COLLISION_CATEGORY.TEST_BALL,
-          group: 0,
-        },
+        collisionFilter: { ...BODY_COLLIDER_COLLISION_FILTER },
       },
     )
     Matter.Composite.add(engine.world, rectBody)
@@ -1146,13 +1192,7 @@ export function createStagePhysicsWorld(
         restitution: 0.65,
         friction: 0.15,
         label: 'hand-palm-proxy',
-        collisionFilter: {
-          category: PHYSICS_COLLISION_CATEGORY.BODY_COLLIDER,
-          mask:
-            PHYSICS_COLLISION_CATEGORY.STROKE |
-            PHYSICS_COLLISION_CATEGORY.TEST_BALL,
-          group: 0,
-        },
+        collisionFilter: { ...BODY_COLLIDER_COLLISION_FILTER },
       },
     )
     handProxyWidth = spec.width
@@ -1207,13 +1247,35 @@ export function createStagePhysicsWorld(
     return getHandCollider()
   }
 
+  const clearTrackingColliders = (): void => {
+    lastProxySyncMs = null
+    if (disposed) {
+      return
+    }
+
+    removeHeadProxy()
+    for (const entry of bodySegments.values()) {
+      Matter.Composite.remove(engine.world, entry.body)
+    }
+    bodySegments.clear()
+    queuedSegmentTargets.clear()
+    removeHandProxy()
+  }
+
   /**
    * Queues latest body/hand targets while updating existence or major size changes immediately.
    * Position and angle updates on live proxies apply inside stepAtTimestamp once per simulation tick.
    */
-  const queueMovingProxyTargets = (targets: MovingProxyTargetsInput): void => {
+  const queueMovingProxyTargets = (
+    targets: MovingProxyTargetsInput,
+    nowMs?: number,
+  ): void => {
     if (disposed) {
       return
+    }
+
+    if (nowMs !== undefined && Number.isFinite(nowMs)) {
+      lastProxySyncMs = nowMs
     }
 
     if (!isValidHeadSpec(targets.head)) {
@@ -1382,8 +1444,11 @@ export function createStagePhysicsWorld(
       hasHeadCollider: headProxyBody !== null,
       bodySegmentCount: bodySegments.size,
       hasHandCollider: handProxyBody !== null,
+      trackingColliderCount:
+        (headProxyBody ? 1 : 0) + bodySegments.size + (handProxyBody ? 1 : 0),
       clampedStepCount,
       constrainedJumpCount,
+      staleColliderRemovalCount,
       lastFrameDeltaMs,
       stageSize: { ...stageSize },
     }
@@ -1425,13 +1490,12 @@ export function createStagePhysicsWorld(
     queuedHeadTarget = null
     queuedSegmentTargets.clear()
     queuedHandTarget = null
+    lastProxySyncMs = null
     Matter.Composite.clear(engine.world, false)
     Matter.Engine.clear(engine)
 
     stageSize = { width: normalizedWidth, height: normalizedHeight }
-    engine = Matter.Engine.create({
-      gravity: { x: 0, y: DEFAULT_STAGE_GRAVITY_Y },
-    })
+    engine = createConfiguredEngine()
     addStageBoundaries(stageSize)
     resetTiming()
     totalSubsteps = 0
@@ -1439,6 +1503,7 @@ export function createStagePhysicsWorld(
     evictedBodyCount = 0
     clampedStepCount = 0
     constrainedJumpCount = 0
+    staleColliderRemovalCount = 0
     resizeCount += 1
 
     return true
@@ -1461,6 +1526,7 @@ export function createStagePhysicsWorld(
     queuedHeadTarget = null
     queuedSegmentTargets.clear()
     queuedHandTarget = null
+    lastProxySyncMs = null
     Matter.Composite.clear(engine.world, false)
     Matter.Engine.clear(engine)
     disposed = true
@@ -1486,6 +1552,7 @@ export function createStagePhysicsWorld(
     syncHandCollider,
     getHandCollider,
     queueMovingProxyTargets,
+    clearTrackingColliders,
     stepAtTimestamp,
     resetTiming,
     rebuildForResize,
