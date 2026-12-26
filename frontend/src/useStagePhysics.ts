@@ -11,6 +11,8 @@ import {
   type HandColliderSnapshot,
   type HeadColliderSnapshot,
   type PhysicsBodyRenderSnapshot,
+  type StagePhysicsDiagnostics,
+  type UndoStrokeBodyResult,
 } from './stagePhysics'
 import { transferExistingStrokesToPhysics } from './strokeOwnership'
 import type { StrokePath } from './strokeRenderer'
@@ -41,6 +43,17 @@ export function useStagePhysics({
 
   const [hasDynamicBodies, setHasDynamicBodies] = useState(false)
   const [dynamicBodyCount, setDynamicBodyCount] = useState(0)
+  const [undoableStrokeCount, setUndoableStrokeCount] = useState(0)
+
+  const syncUiFromDiagnostics = useCallback((diag: StagePhysicsDiagnostics) => {
+    setHasDynamicBodies(diag.dynamicBodyCount > 0)
+    setDynamicBodyCount((prev) =>
+      prev === diag.dynamicBodyCount ? prev : diag.dynamicBodyCount,
+    )
+    setUndoableStrokeCount((prev) =>
+      prev === diag.undoStackCount ? prev : diag.undoStackCount,
+    )
+  }, [])
 
   useEffect(() => {
     stageSizeRef.current = stageSize
@@ -92,6 +105,7 @@ export function useStagePhysics({
       })
       setHasDynamicBodies(false)
       setDynamicBodyCount(0)
+      setUndoableStrokeCount(0)
       updateTelemetryText(performance.now(), true)
       onOverlayNeedsDrawRef.current()
     }
@@ -128,13 +142,10 @@ export function useStagePhysics({
       const diag = world.getDiagnostics()
 
       if (diag.dynamicBodyCount === 0) {
-        setHasDynamicBodies(false)
-        setDynamicBodyCount(0)
+        syncUiFromDiagnostics(diag)
         updateTelemetryText(nowMs, true)
       } else {
-        setDynamicBodyCount((prev) =>
-          prev === diag.dynamicBodyCount ? prev : diag.dynamicBodyCount,
-        )
+        syncUiFromDiagnostics(diag)
         updateTelemetryText(nowMs)
       }
 
@@ -144,7 +155,7 @@ export function useStagePhysics({
         diag.staleColliderRemovalCount > staleBefore
       )
     },
-    [updateTelemetryText],
+    [syncUiFromDiagnostics, updateTelemetryText],
   )
 
   // Only run a fallback RAF loop when no camera tracking loop is driving ticks.
@@ -254,11 +265,10 @@ export function useStagePhysics({
       worldRef.current.resetTiming()
     }
     const diag = worldRef.current.getDiagnostics()
-    setDynamicBodyCount(diag.dynamicBodyCount)
-    setHasDynamicBodies(diag.dynamicBodyCount > 0)
+    syncUiFromDiagnostics(diag)
     updateTelemetryText(performance.now(), true)
     onOverlayNeedsDrawRef.current()
-  }, [updateTelemetryText])
+  }, [syncUiFromDiagnostics, updateTelemetryText])
 
   const spawnStrokeToStage = useCallback(
     (stroke: StrokePath): PhysicsBodyRenderSnapshot | null => {
@@ -281,13 +291,12 @@ export function useStagePhysics({
         worldRef.current.resetTiming()
       }
       const diag = worldRef.current.getDiagnostics()
-      setDynamicBodyCount(diag.dynamicBodyCount)
-      setHasDynamicBodies(diag.dynamicBodyCount > 0)
+      syncUiFromDiagnostics(diag)
       updateTelemetryText(performance.now(), true)
       onOverlayNeedsDrawRef.current()
       return snapshot
     },
-    [updateTelemetryText],
+    [syncUiFromDiagnostics, updateTelemetryText],
   )
 
   const dropStrokesToStage = useCallback(
@@ -317,8 +326,7 @@ export function useStagePhysics({
           world.resetTiming()
         }
         const diag = world.getDiagnostics()
-        setDynamicBodyCount(diag.dynamicBodyCount)
-        setHasDynamicBodies(diag.dynamicBodyCount > 0)
+        syncUiFromDiagnostics(diag)
         updateTelemetryText(performance.now(), true)
         onOverlayNeedsDrawRef.current()
       }
@@ -330,8 +338,30 @@ export function useStagePhysics({
         verticesAfter: transferred.verticesAfter,
       }
     },
-    [updateTelemetryText],
+    [syncUiFromDiagnostics, updateTelemetryText],
   )
+
+  const undoLatestStrokeFromStage = useCallback((): UndoStrokeBodyResult => {
+    const world = worldRef.current
+    if (!world || world.isDisposed()) {
+      setUndoableStrokeCount(0)
+      return {
+        undone: false,
+        removedBody: null,
+        skippedStaleIds: 0,
+        remainingUndoCount: 0,
+      }
+    }
+
+    const result = world.undoLatestStrokeBody()
+    const diag = world.getDiagnostics()
+    syncUiFromDiagnostics(diag)
+    updateTelemetryText(performance.now(), true)
+    if (result.undone) {
+      onOverlayNeedsDrawRef.current()
+    }
+    return result
+  }, [syncUiFromDiagnostics, updateTelemetryText])
 
   const clearStagePhysics = useCallback(() => {
     const world = worldRef.current
@@ -341,12 +371,11 @@ export function useStagePhysics({
 
     const clearedDynamicCount = world.getDiagnostics().dynamicBodyCount
     world.clearDynamicBodies()
-    setDynamicBodyCount(0)
-    setHasDynamicBodies(false)
+    syncUiFromDiagnostics(world.getDiagnostics())
     updateTelemetryText(performance.now(), true)
     onOverlayNeedsDrawRef.current()
     return { clearedDynamicCount }
-  }, [updateTelemetryText])
+  }, [syncUiFromDiagnostics, updateTelemetryText])
 
   return {
     stepPhysicsAt,
@@ -359,8 +388,10 @@ export function useStagePhysics({
     dropStageBall,
     spawnStrokeToStage,
     dropStrokesToStage,
+    undoLatestStrokeFromStage,
     clearStagePhysics,
     dynamicBodyCount,
+    undoableStrokeCount,
     physicsStatsRef,
   }
 }

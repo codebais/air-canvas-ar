@@ -320,8 +320,16 @@ export interface StagePhysicsDiagnostics {
   clampedStepCount: number
   constrainedJumpCount: number
   staleColliderRemovalCount: number
+  undoStackCount: number
   lastFrameDeltaMs: number
   stageSize: Size2D
+}
+
+export interface UndoStrokeBodyResult {
+  undone: boolean
+  removedBody: PhysicsBodyRenderSnapshot | null
+  skippedStaleIds: number
+  remainingUndoCount: number
 }
 
 export interface SpawnBallOptions {
@@ -499,6 +507,7 @@ export function createStagePhysicsWorld(
   let engine = createConfiguredEngine()
 
   const trackedBodies = new Map<number, TrackedBodyMeta>()
+  const strokeUndoStack: number[] = []
   let headProxyBody: Matter.Body | null = null
   let headProxyRadius = 0
   let headProxySource: HeadRadiusSource | undefined
@@ -840,6 +849,7 @@ export function createStagePhysicsWorld(
         strokeColor: built.color,
       }
       registerBody(meta)
+      strokeUndoStack.push(meta.id)
       return toRenderSnapshot(meta)
     }
 
@@ -859,6 +869,7 @@ export function createStagePhysicsWorld(
       strokeColor: compound.color,
     }
     registerBody(meta)
+    strokeUndoStack.push(meta.id)
 
     return toRenderSnapshot(meta)
   }
@@ -937,6 +948,53 @@ export function createStagePhysicsWorld(
     return removed
   }
 
+  /**
+   * Pops the latest spawned stroke ID (LIFO) and resolves metadata via O(1) Map lookup.
+   * Skips stale IDs already evicted/pruned; Matter.Composite.remove remains O(N) in world body count.
+   */
+  const undoLatestStrokeBody = (): UndoStrokeBodyResult => {
+    if (disposed) {
+      return {
+        undone: false,
+        removedBody: null,
+        skippedStaleIds: 0,
+        remainingUndoCount: 0,
+      }
+    }
+
+    let skippedStaleIds = 0
+    while (strokeUndoStack.length > 0) {
+      const candidateBodyId = strokeUndoStack.pop()!
+      const meta = trackedBodies.get(candidateBodyId)
+      if (
+        !meta ||
+        meta.collisionCategory !== PHYSICS_COLLISION_CATEGORY.STROKE ||
+        !meta.sourceStrokeId
+      ) {
+        skippedStaleIds += 1
+        continue
+      }
+
+      const removedBody = toRenderSnapshot(meta)
+      Matter.Composite.remove(engine.world, meta.body)
+      trackedBodies.delete(candidateBodyId)
+
+      return {
+        undone: true,
+        removedBody,
+        skippedStaleIds,
+        remainingUndoCount: strokeUndoStack.length,
+      }
+    }
+
+    return {
+      undone: false,
+      removedBody: null,
+      skippedStaleIds,
+      remainingUndoCount: 0,
+    }
+  }
+
   const clearDynamicBodies = (): void => {
     if (disposed) {
       return
@@ -947,6 +1005,7 @@ export function createStagePhysicsWorld(
       Matter.Composite.remove(engine.world, meta.body)
       trackedBodies.delete(id)
     }
+    strokeUndoStack.length = 0
     resetTiming()
   }
 
@@ -1449,6 +1508,7 @@ export function createStagePhysicsWorld(
       clampedStepCount,
       constrainedJumpCount,
       staleColliderRemovalCount,
+      undoStackCount: strokeUndoStack.length,
       lastFrameDeltaMs,
       stageSize: { ...stageSize },
     }
@@ -1479,6 +1539,7 @@ export function createStagePhysicsWorld(
     }
 
     trackedBodies.clear()
+    strokeUndoStack.length = 0
     headProxyBody = null
     headProxyRadius = 0
     headProxySource = undefined
@@ -1515,6 +1576,7 @@ export function createStagePhysicsWorld(
     }
 
     trackedBodies.clear()
+    strokeUndoStack.length = 0
     headProxyBody = null
     headProxyRadius = 0
     headProxySource = undefined
@@ -1545,6 +1607,7 @@ export function createStagePhysicsWorld(
   return {
     spawnBall,
     spawnStrokeBody,
+    undoLatestStrokeBody,
     syncHeadCollider,
     getHeadCollider,
     syncBodySegmentColliders,

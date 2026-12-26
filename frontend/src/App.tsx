@@ -73,6 +73,7 @@ function App() {
   const brushColorRef = useRef(brushColor)
   const brushWidthRef = useRef(brushWidth)
   const startStrokeButtonRef = useRef<HTMLButtonElement>(null)
+  const undoPhysicsButtonRef = useRef<HTMLButtonElement>(null)
   const clearArtworkButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -353,8 +354,10 @@ function App() {
     dropStageBall,
     spawnStrokeToStage,
     dropStrokesToStage,
+    undoLatestStrokeFromStage,
     clearStagePhysics,
     dynamicBodyCount,
+    undoableStrokeCount,
     physicsStatsRef,
   } = useStagePhysics({
     stageSize,
@@ -405,6 +408,30 @@ function App() {
         ? `Transferred ${spawnedCount} stroke ${spawnedCount === 1 ? 'body' : 'bodies'} to physics (vertices: ${verticesBefore} -> ${verticesAfter})`
         : 'Draw a multi-point stroke first to drop into physics',
     )
+  }
+
+  const handleUndoLatestPhysicsStroke = () => {
+    const wasUndoFocused =
+      document.activeElement === undoPhysicsButtonRef.current
+    const result = undoLatestStrokeFromStage()
+
+    if (result.undone) {
+      setStudioStatus(
+        result.remainingUndoCount > 0
+          ? `Removed latest physics stroke (${result.remainingUndoCount} remaining in undo stack)`
+          : 'Removed latest physics stroke',
+      )
+    } else if (result.skippedStaleIds > 0) {
+      setStudioStatus('No live physics stroke left to undo (cleared stale history)')
+    } else {
+      setStudioStatus('No spawned physics stroke to undo')
+    }
+
+    if (wasUndoFocused && result.remainingUndoCount === 0) {
+      window.requestAnimationFrame(() => {
+        startStrokeButtonRef.current?.focus()
+      })
+    }
   }
 
   const handleClearStagePhysics = () => {
@@ -499,6 +526,14 @@ function App() {
               disabled={completedStrokes.length === 0}
             >
               drop strokes
+            </button>
+            <button
+              ref={undoPhysicsButtonRef}
+              type="button"
+              onClick={handleUndoLatestPhysicsStroke}
+              disabled={undoableStrokeCount === 0}
+            >
+              undo physics stroke
             </button>
             <button
               type="button"
