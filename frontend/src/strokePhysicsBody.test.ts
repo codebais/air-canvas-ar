@@ -119,6 +119,65 @@ describe('computeSegmentSpec & createOpenStrokeCompoundBody', () => {
     world.dispose()
   })
 
+  it('updates every compound sub-part angle and keeps segment endpoints glued to caps after rotation', () => {
+    const world = createStagePhysicsWorld({ width: 800, height: 450 })
+
+    // Drop a ball first to create an uneven bump on the floor so the L-shape tilts as it lands
+    world.spawnBall({ position: { x: 350, y: 405 }, radius: 22 })
+
+    const normalizedL = {
+      id: 'tilting-l',
+      color: '#14b8a6',
+      width: 14,
+      points: [
+        { x: 0.35, y: 0.12 },
+        { x: 0.35, y: 0.3 },
+        { x: 0.55, y: 0.3 },
+      ],
+    }
+
+    const spawned = world.spawnStrokeBody(normalizedL)!
+    const initialLeg0 = spawned.parts![0]
+    const initialLeg1 = spawned.parts![1]
+
+    let t = 0
+    world.stepAtTimestamp(t)
+    for (let i = 0; i < 80; i += 1) {
+      t += 17
+      world.stepAtTimestamp(t)
+    }
+
+    const tilted = world
+      .getRenderBodies()
+      .find((body) => body.sourceStrokeId === 'tilting-l')!
+
+    expect(Math.abs(tilted.angle)).toBeGreaterThan(0.15)
+
+    // parts[0], parts[1] are the 2 rectangle legs; parts[2..4] are [startCap, cornerCap, endCap]
+    const leg0 = tilted.parts![0]
+    const leg1 = tilted.parts![1]
+    const cornerCap = tilted.parts![3]
+
+    // Sub-part angle must track body.angle instead of staying frozen at initial angle
+    const wrap = (rad: number) => Math.atan2(Math.sin(rad), Math.cos(rad))
+    expect(wrap(leg0.angle - initialLeg0.angle - tilted.angle)).toBeCloseTo(0, 4)
+    expect(wrap(leg1.angle - initialLeg1.angle - tilted.angle)).toBeCloseTo(0, 4)
+
+    // Endpoint of leg0 and startpoint of leg1 must remain glued to cornerCap without stair-step gaps
+    const leg0End = {
+      x: leg0.x + Math.cos(leg0.angle) * (leg0.width! / 2),
+      y: leg0.y + Math.sin(leg0.angle) * (leg0.width! / 2),
+    }
+    const leg1Start = {
+      x: leg1.x - Math.cos(leg1.angle) * (leg1.width! / 2),
+      y: leg1.y - Math.sin(leg1.angle) * (leg1.width! / 2),
+    }
+    expect(Math.hypot(leg0End.x - cornerCap.x, leg0End.y - cornerCap.y)).toBeLessThan(0.5)
+    expect(Math.hypot(leg1Start.x - cornerCap.x, leg1Start.y - cornerCap.y)).toBeLessThan(0.5)
+
+    world.dispose()
+  })
+
   it('scales normalized strokes cleanly before creating compound bodies', () => {
     const normalized = {
       id: 'scaled-line',

@@ -261,6 +261,20 @@ function zeroBodyMotion(body: Matter.Body): void {
   }
 }
 
+/**
+ * Matter.Engine.update rotates compound part positions and vertices without updating
+ * sub-part `.angle`; derive live rectangle angle from rotated vertices instead.
+ */
+function getCompoundPartWorldAngle(part: CompoundSubPart): number {
+  if (part.kind === 'rectangle' && part.body.vertices.length >= 2) {
+    const v0 = part.body.vertices[0]
+    const v1 = part.body.vertices[1]
+    return Math.atan2(v1.y - v0.y, v1.x - v0.x)
+  }
+
+  return part.body.angle
+}
+
 export interface FixedTimestepStepResult {
   frameDeltaMs: number
   stepsToRun: number
@@ -744,7 +758,7 @@ export function createStagePhysicsWorld(
           kind: part.kind,
           x: part.body.position.x,
           y: part.body.position.y,
-          angle: part.body.angle,
+          angle: getCompoundPartWorldAngle(part),
           radius: part.radius,
           width: part.width,
           height: part.height,
