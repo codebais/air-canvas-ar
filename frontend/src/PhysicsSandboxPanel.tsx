@@ -175,7 +175,11 @@ export function PhysicsSandboxPanel() {
         <canvas
           ref={canvasRef}
           className="sandbox-canvas"
-          style={{ width: `${SANDBOX_WIDTH}px`, height: `${SANDBOX_HEIGHT}px` }}
+          style={{
+            width: '100%',
+            maxWidth: `${SANDBOX_WIDTH}px`,
+            aspectRatio: `${SANDBOX_WIDTH} / ${SANDBOX_HEIGHT}`,
+          }}
           aria-label="Isolated physics sandbox showing a falling ball and static floor"
         />
 

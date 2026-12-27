@@ -25,6 +25,7 @@ import {
   MIN_SMOOTHING_WINDOW,
 } from './pointSmoother'
 import { EMPTY_POSE_TRACKING_FRAME, type PoseBodyLandmarks } from './poseLandmarks'
+import { resolveStudioShortcut } from './keyboardShortcuts'
 import { PhysicsSandboxPanel } from './PhysicsSandboxPanel'
 import type {
   BodySegmentColliderSnapshot,
@@ -439,6 +440,79 @@ function App() {
     setStudioStatus('Cleared stage physics bodies')
   }
 
+  const toggleCameraShortcutRef = useRef<() => void>(() => {})
+  const dropStageBallShortcutRef = useRef<() => void>(() => {})
+  const undoStrokeShortcutRef = useRef<() => void>(() => {})
+
+  useEffect(() => {
+    toggleCameraShortcutRef.current = () => {
+      if (cameraState.status === 'requesting' || cameraState.status === 'live') {
+        stopCamera()
+      } else if (cameraState.status === 'error') {
+        retryCamera()
+      } else {
+        startCamera()
+      }
+    }
+    dropStageBallShortcutRef.current = () => {
+      dropStageBall()
+      setStudioStatus('Dropped test ball into stage world')
+    }
+    undoStrokeShortcutRef.current = () => {
+      const result = undoLatestStrokeFromStage()
+      if (result.undone) {
+        setStudioStatus(
+          result.remainingUndoCount > 0
+            ? `Removed latest physics stroke (${result.remainingUndoCount} remaining in undo stack)`
+            : 'Removed latest physics stroke',
+        )
+      } else if (result.skippedStaleIds > 0) {
+        setStudioStatus('No live physics stroke left to undo (cleared stale history)')
+      } else {
+        setStudioStatus('No spawned physics stroke to undo')
+      }
+    }
+  }, [
+    cameraState.status,
+    stopCamera,
+    retryCamera,
+    startCamera,
+    dropStageBall,
+    undoLatestStrokeFromStage,
+  ])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const action = resolveStudioShortcut({
+        key: event.key,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        targetTagName: target?.tagName ?? null,
+        isContentEditable: Boolean(target?.isContentEditable),
+      })
+      if (!action) {
+        return
+      }
+
+      event.preventDefault()
+      if (action === 'toggle-camera') {
+        toggleCameraShortcutRef.current()
+      } else if (action === 'drop-ball') {
+        dropStageBallShortcutRef.current()
+      } else if (action === 'undo-stroke') {
+        undoStrokeShortcutRef.current()
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [])
+
   const isError = cameraState.status === 'error'
   const isRequestingOrLive =
     cameraState.status === 'requesting' || cameraState.status === 'live'
@@ -447,106 +521,126 @@ function App() {
     <main className="app-shell">
       <header className="topbar">
         <h1>Air Canvas</h1>
-        <p className="camera-status" role="status" aria-live="polite">
-          Camera Status: {cameraState.status}
-        </p>
+        <div className="topbar-badges">
+          <p className="camera-status" role="status" aria-live="polite">
+            Camera: {cameraState.status}
+          </p>
+        </div>
       </header>
 
       <div className="workspace">
         <aside className="sidebar" aria-busy={cameraState.status === 'requesting'}>
-          <h2>Workspace</h2>
-          <p>Camera controls will appear here.</p>
-          <div className="camera-controls">
-            <button
-              type="button"
-              onClick={isError ? retryCamera : startCamera}
-              disabled={isRequestingOrLive}
-            >
-              {isError ? 'retry camera' : 'start camera'}
-            </button>
-            <button
-              type="button"
-              onClick={stopCamera}
-              disabled={!isRequestingOrLive}
-            >
-              stop camera
-            </button>
-          </div>
+          <section className="control-card" aria-label="Camera controls">
+            <h2 className="control-card-title">Camera</h2>
+            <div className="camera-controls">
+              <button
+                type="button"
+                onClick={isError ? retryCamera : startCamera}
+                disabled={isRequestingOrLive}
+              >
+                {isError ? 'retry camera' : 'start camera'}
+              </button>
+              <button
+                type="button"
+                onClick={stopCamera}
+                disabled={!isRequestingOrLive}
+              >
+                stop camera
+              </button>
+            </div>
+            <p className="video-meta">
+              Video Size:{' '}
+              {videoDimensions
+                ? `${videoDimensions.width} x ${videoDimensions.height}`
+                : 'Not loaded'}
+            </p>
+          </section>
 
-          <div className="artwork-controls">
-            <button
-              ref={startStrokeButtonRef}
-              type="button"
-              onClick={handleManualBeginStroke}
-              disabled={isStrokeActive}
-            >
-              start stroke
-            </button>
-            <button
-              type="button"
-              onClick={appendSyntheticPoint}
-              disabled={!isStrokeActive}
-            >
-              append point
-            </button>
-            <button
-              type="button"
-              onClick={handleManualFinalizeStroke}
-              disabled={!isStrokeActive}
-            >
-              finalize stroke
-            </button>
-            <button
-              type="button"
-              onClick={handleDrawTestPath}
-            >
-              draw test path
-            </button>
-            <button
-              ref={clearArtworkButtonRef}
-              type="button"
-              onClick={handleClearArtwork}
-              disabled={
-                completedStrokes.length === 0 &&
-                !isStrokeActive &&
-                dynamicBodyCount === 0
-              }
-            >
-              clear artwork
-            </button>
-            <button
-              type="button"
-              onClick={handleDropStageBall}
-            >
-              drop stage ball
-            </button>
-            <button
-              type="button"
-              onClick={handleDropStrokes}
-              disabled={completedStrokes.length === 0}
-            >
-              drop strokes
-            </button>
-            <button
-              ref={undoPhysicsButtonRef}
-              type="button"
-              onClick={handleUndoLatestPhysicsStroke}
-              disabled={undoableStrokeCount === 0}
-            >
-              undo physics stroke
-            </button>
-            <button
-              type="button"
-              onClick={handleClearStagePhysics}
-              disabled={dynamicBodyCount === 0}
-            >
-              clear physics
-            </button>
-          </div>
+          <p className="studio-status" role="status" aria-live="polite">
+            {studioStatus}
+          </p>
 
-          <section className="brush-section" aria-label="Brush controls">
+          <section className="control-card" aria-label="Drawing and physics controls">
+            <h2 className="control-card-title">Canvas &amp; Physics</h2>
+            <div className="artwork-controls">
+              <button
+                type="button"
+                onClick={handleDropStageBall}
+              >
+                drop stage ball
+              </button>
+              <button
+                ref={undoPhysicsButtonRef}
+                type="button"
+                onClick={handleUndoLatestPhysicsStroke}
+                disabled={undoableStrokeCount === 0}
+              >
+                undo physics stroke
+              </button>
+              <button
+                type="button"
+                onClick={handleDropStrokes}
+                disabled={completedStrokes.length === 0}
+              >
+                drop strokes
+              </button>
+              <button
+                type="button"
+                onClick={handleClearStagePhysics}
+                disabled={dynamicBodyCount === 0}
+              >
+                clear physics
+              </button>
+              <button
+                ref={clearArtworkButtonRef}
+                type="button"
+                onClick={handleClearArtwork}
+                disabled={
+                  completedStrokes.length === 0 &&
+                  !isStrokeActive &&
+                  dynamicBodyCount === 0
+                }
+              >
+                clear artwork
+              </button>
+            </div>
+
+            <label className="corner-toggle">
+              <input
+                type="checkbox"
+                checked={isPinchDrawingEnabled}
+                onChange={(event) => handleTogglePinchDrawing(event.target.checked)}
+              />
+              Enable pinch drawing
+            </label>
+
+            <label className="corner-toggle">
+              <input
+                type="checkbox"
+                checked={spawnPhysicsOnRelease}
+                onChange={(event) => {
+                  const enabled = event.target.checked
+                  spawnPhysicsOnReleaseRef.current = enabled
+                  setSpawnPhysicsOnRelease(enabled)
+                  setStudioStatus(
+                    enabled
+                      ? 'Strokes drop to physics on release'
+                      : 'Strokes stay static until dropped',
+                  )
+                }}
+              />
+              Release strokes to physics
+            </label>
+
+            <p className="video-meta">
+              Completed strokes: {completedStrokes.length}
+              {isStrokeActive ? ' (drawing...)' : ''} | Physics bodies: {dynamicBodyCount}
+            </p>
+          </section>
+
+          <section className="control-card brush-section" aria-label="Brush controls">
             <fieldset className="brush-fieldset">
-              <legend>Brush color</legend>
+              <legend>Brush &amp; Smoothing</legend>
               <div className="brush-swatches">
                 {BRUSH_COLOR_PRESETS.map((preset) => {
                   const isSelected = brushColor === preset.value
@@ -615,135 +709,128 @@ function App() {
                 Active brush: {getBrushColorLabel(brushColor)}, {brushWidth}px
               </span>
             </div>
+
+            <div className="slider-control">
+              <label htmlFor="smoothing-window-range">
+                Smoothing window: {smoothingWindow}
+                {smoothingWindow === 1 ? ' (raw)' : ''}
+              </label>
+              <input
+                id="smoothing-window-range"
+                type="range"
+                min={MIN_SMOOTHING_WINDOW}
+                max={MAX_SMOOTHING_WINDOW}
+                step={1}
+                value={smoothingWindow}
+                aria-valuetext={`${smoothingWindow} samples`}
+                onChange={(event) => handleSmoothingWindowChange(Number(event.target.value))}
+              />
+            </div>
+
+            <div className="slider-control">
+              <label htmlFor="min-distance-range">
+                Min point spacing: {minPointDistance.toFixed(3)}
+              </label>
+              <input
+                id="min-distance-range"
+                type="range"
+                min={0}
+                max={MAX_MIN_POINT_DISTANCE}
+                step={0.001}
+                value={minPointDistance}
+                aria-valuetext={`${minPointDistance.toFixed(3)} stage units`}
+                onChange={(event) => handleMinDistanceChange(Number(event.target.value))}
+              />
+            </div>
           </section>
 
-          <p className="studio-status" role="status" aria-live="polite">
-            {studioStatus}
-          </p>
+          <details className="control-card debug-details">
+            <summary className="debug-summary">Debug Overlays &amp; Manual Tools</summary>
+            <div className="debug-details-body">
+              <div className="artwork-controls">
+                <button
+                  ref={startStrokeButtonRef}
+                  type="button"
+                  onClick={handleManualBeginStroke}
+                  disabled={isStrokeActive}
+                >
+                  start stroke
+                </button>
+                <button
+                  type="button"
+                  onClick={appendSyntheticPoint}
+                  disabled={!isStrokeActive}
+                >
+                  append point
+                </button>
+                <button
+                  type="button"
+                  onClick={handleManualFinalizeStroke}
+                  disabled={!isStrokeActive}
+                >
+                  finalize stroke
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDrawTestPath}
+                >
+                  draw test path
+                </button>
+              </div>
 
-          <p className="video-meta">
-            Completed strokes: {completedStrokes.length}
-            {isStrokeActive ? ' (drawing...)' : ''}
-          </p>
+              <label className="corner-toggle">
+                <input
+                  type="checkbox"
+                  checked={showCornerDots}
+                  onChange={(event) => setShowCornerDots(event.target.checked)}
+                />
+                Show corner dots
+              </label>
 
-          <p className="video-meta">
-            Video Size:{' '}
-            {videoDimensions
-              ? `${videoDimensions.width} x ${videoDimensions.height}`
-              : 'Not loaded'}
-          </p>
+              <label className="corner-toggle">
+                <input
+                  type="checkbox"
+                  checked={showFingerDots}
+                  onChange={(event) => setShowFingerDots(event.target.checked)}
+                />
+                Show index &amp; thumb dots
+              </label>
 
-          <label className="corner-toggle">
-            <input
-              type="checkbox"
-              checked={isPinchDrawingEnabled}
-              onChange={(event) => handleTogglePinchDrawing(event.target.checked)}
-            />
-            Enable pinch drawing
-          </label>
+              <label className="corner-toggle">
+                <input
+                  type="checkbox"
+                  checked={showPoseDots}
+                  onChange={(event) => setShowPoseDots(event.target.checked)}
+                />
+                Show head &amp; arm dots
+              </label>
 
-          <label className="corner-toggle">
-            <input
-              type="checkbox"
-              checked={spawnPhysicsOnRelease}
-              onChange={(event) => {
-                const enabled = event.target.checked
-                spawnPhysicsOnReleaseRef.current = enabled
-                setSpawnPhysicsOnRelease(enabled)
-                setStudioStatus(
-                  enabled
-                    ? 'Strokes drop to physics on release'
-                    : 'Strokes stay static until dropped',
-                )
-              }}
-            />
-            Release strokes to physics
-          </label>
+              <label className="corner-toggle">
+                <input
+                  type="checkbox"
+                  checked={showBodyColliders}
+                  onChange={(event) => setShowBodyColliders(event.target.checked)}
+                />
+                Show body collider outlines
+              </label>
+            </div>
+          </details>
 
-          <div className="slider-control">
-            <label htmlFor="smoothing-window-range">
-              Smoothing window: {smoothingWindow}
-              {smoothingWindow === 1 ? ' (raw)' : ''}
-            </label>
-            <input
-              id="smoothing-window-range"
-              type="range"
-              min={MIN_SMOOTHING_WINDOW}
-              max={MAX_SMOOTHING_WINDOW}
-              step={1}
-              value={smoothingWindow}
-              aria-valuetext={`${smoothingWindow} samples`}
-              onChange={(event) => handleSmoothingWindowChange(Number(event.target.value))}
-            />
-          </div>
-
-          <div className="slider-control">
-            <label htmlFor="min-distance-range">
-              Min point spacing: {minPointDistance.toFixed(3)}
-            </label>
-            <input
-              id="min-distance-range"
-              type="range"
-              min={0}
-              max={MAX_MIN_POINT_DISTANCE}
-              step={0.001}
-              value={minPointDistance}
-              aria-valuetext={`${minPointDistance.toFixed(3)} stage units`}
-              onChange={(event) => handleMinDistanceChange(Number(event.target.value))}
-            />
-          </div>
-
-          <label className="corner-toggle">
-            <input
-              type="checkbox"
-              checked={showCornerDots}
-              onChange={(event) => setShowCornerDots(event.target.checked)}
-            />
-            Show corner dots
-          </label>
-
-          <label className="corner-toggle">
-            <input
-              type="checkbox"
-              checked={showFingerDots}
-              onChange={(event) => setShowFingerDots(event.target.checked)}
-            />
-            Show index &amp; thumb dots
-          </label>
-
-          <label className="corner-toggle">
-            <input
-              type="checkbox"
-              checked={showPoseDots}
-              onChange={(event) => setShowPoseDots(event.target.checked)}
-            />
-            Show head &amp; arm dots
-          </label>
-
-          <label className="corner-toggle">
-            <input
-              type="checkbox"
-              checked={showBodyColliders}
-              onChange={(event) => setShowBodyColliders(event.target.checked)}
-            />
-            Show body collider outlines
-          </label>
-
-          <p className="model-status" role="status" aria-live="polite">
-            Hand Model: {modelState.status}
-          </p>
-
-          <p className="model-status" role="status" aria-live="polite">
-            Body Model: {poseModelState.status}
-          </p>
-
-          <p className="tracking-stats" ref={trackingStatsRef}>
-            Frames: idle
-          </p>
-
-          <p className="tracking-stats" ref={physicsStatsRef}>
-            Stage physics: idle
-          </p>
+          <section className="control-card" aria-label="System telemetry">
+            <h2 className="control-card-title">Tracking &amp; Models</h2>
+            <p className="model-status" role="status" aria-live="polite">
+              Hand Model: {modelState.status}
+            </p>
+            <p className="model-status" role="status" aria-live="polite">
+              Body Model: {poseModelState.status}
+            </p>
+            <p className="tracking-stats" ref={trackingStatsRef}>
+              Frames: idle
+            </p>
+            <p className="tracking-stats" ref={physicsStatsRef}>
+              Stage physics: idle
+            </p>
+          </section>
 
           {modelState.errorMessage && (
             <div className="camera-error" role="alert">
@@ -779,7 +866,12 @@ function App() {
         </aside>
 
         <section className="studio">
-          <h2>Camera Preview</h2>
+          <div className="studio-heading-row">
+            <h2>Camera Preview</h2>
+            <p className="shortcut-hints">
+              Shortcuts: K camera &middot; B drop ball &middot; U / Ctrl+Z undo stroke
+            </p>
+          </div>
           <div className="camera-stage" ref={stageRef}>
             <video
               ref={videoRef}

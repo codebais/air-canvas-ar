@@ -1,6 +1,5 @@
-
 /* ========================================
-   1. Global Design Tokens
+   1. Global Design Tokens (Editorial Cream + Soft Glass)
 ======================================== */
 
 :root {
@@ -9,29 +8,37 @@
   --color-surface: #FFFFFF;
   --color-stone: #EEECE5;
   --color-text: #1F231E;
-  --color-muted: #52554E;
+  --color-muted: #4B4E47;
   --color-border: #C9C5B8;
-  --color-accent: #84958A;
+  --color-accent: #6E8275;
   --color-taupe: #B59A7C;
   --color-focus: #1D4ED8;
+
+  /* Soft Glass Tokens */
+  --glass-bg: rgba(255, 255, 251, 0.78);
+  --glass-bg-strong: rgba(255, 255, 251, 0.9);
+  --glass-border: rgba(201, 197, 184, 0.78);
+  --glass-shadow: 0 10px 28px rgba(31, 35, 30, 0.06);
+
+  /* Layout & Touch Targets */
+  --radius-panel: 14px;
+  --radius-control: 10px;
+  --touch-target-min: 44px;
 
   /* Typography */
   --font-sans: Inter, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
-
   --font-heading: Inter, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
 
-  /* General */
   font-family: var(--font-sans);
+  line-height: 1.45;
   color: var(--color-text);
   background: var(--color-bg);
-
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-
   color-scheme: light;
 }
 
@@ -51,10 +58,14 @@ body {
   min-width: 320px;
   min-height: 100%;
   margin: 0;
+  background:
+    radial-gradient(circle at top right, rgba(181, 154, 124, 0.14), transparent 45%),
+    radial-gradient(circle at bottom left, rgba(110, 130, 117, 0.12), transparent 45%),
+    var(--color-bg);
 }
 
 body {
-  min-height: 100vh;
+  min-height: 100dvh;
 }
 
 /* ========================================
@@ -63,7 +74,7 @@ body {
 
 #root {
   width: 100%;
-  min-height: 100vh;
+  min-height: 100dvh;
   margin: 0;
 }
 
@@ -83,13 +94,14 @@ h6 {
 }
 
 h1 {
-  font-size: 2rem;
+  font-size: 1.5rem;
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 h2 {
-  font-size: 1.5rem;
-  font-weight: 500;
+  font-size: 1.15rem;
+  font-weight: 600;
 }
 
 p {
@@ -102,4 +114,16 @@ input,
 textarea,
 select {
   font: inherit;
+  accent-color: var(--color-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
