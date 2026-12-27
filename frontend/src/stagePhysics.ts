@@ -335,6 +335,7 @@ export interface StagePhysicsDiagnostics {
   constrainedJumpCount: number
   staleColliderRemovalCount: number
   undoStackCount: number
+  isPaused: boolean
   lastFrameDeltaMs: number
   stageSize: Size2D
 }
@@ -547,6 +548,7 @@ export function createStagePhysicsWorld(
   let lastProxySyncMs: number | null = null
   let resizeCount = 0
   let lastFrameDeltaMs = 0
+  let paused = false
   let disposed = false
 
   const countMetaParts = (meta: TrackedBodyMeta): number => {
@@ -893,6 +895,11 @@ export function createStagePhysicsWorld(
       return false
     }
 
+    if (paused) {
+      resetTiming()
+      return false
+    }
+
     const timing = computeFixedTimestepSteps(
       lastTimestampMs,
       nowMs,
@@ -1021,6 +1028,44 @@ export function createStagePhysicsWorld(
     }
     strokeUndoStack.length = 0
     resetTiming()
+  }
+
+  const setPaused = (nextPaused: boolean): boolean => {
+    if (disposed) {
+      return false
+    }
+
+    paused = Boolean(nextPaused)
+    resetTiming()
+    return paused
+  }
+
+  const resetSimulation = (): { clearedDynamicCount: number } => {
+    if (disposed) {
+      return { clearedDynamicCount: 0 }
+    }
+
+    let clearedDynamicCount = 0
+    for (const [id, meta] of trackedBodies.entries()) {
+      if (meta.body.isStatic) continue
+      Matter.Composite.remove(engine.world, meta.body)
+      trackedBodies.delete(id)
+      clearedDynamicCount += 1
+    }
+
+    strokeUndoStack.length = 0
+    queuedHeadTarget = null
+    queuedSegmentTargets.clear()
+    queuedHandTarget = null
+    paused = false
+    totalSubsteps = 0
+    cappedFrameCount = 0
+    evictedBodyCount = 0
+    clampedStepCount = 0
+    constrainedJumpCount = 0
+    resetTiming()
+
+    return { clearedDynamicCount }
   }
 
   const getRenderBodies = (): PhysicsBodyRenderSnapshot[] => {
@@ -1523,6 +1568,7 @@ export function createStagePhysicsWorld(
       constrainedJumpCount,
       staleColliderRemovalCount,
       undoStackCount: strokeUndoStack.length,
+      isPaused: paused,
       lastFrameDeltaMs,
       stageSize: { ...stageSize },
     }
@@ -1579,6 +1625,7 @@ export function createStagePhysicsWorld(
     clampedStepCount = 0
     constrainedJumpCount = 0
     staleColliderRemovalCount = 0
+    paused = false
     resizeCount += 1
 
     return true
@@ -1605,6 +1652,7 @@ export function createStagePhysicsWorld(
     lastProxySyncMs = null
     Matter.Composite.clear(engine.world, false)
     Matter.Engine.clear(engine)
+    paused = false
     disposed = true
   }
 
@@ -1631,6 +1679,9 @@ export function createStagePhysicsWorld(
     queueMovingProxyTargets,
     clearTrackingColliders,
     stepAtTimestamp,
+    setPaused,
+    isPaused: () => paused,
+    resetSimulation,
     resetTiming,
     rebuildForResize,
     pruneOffstageDynamicBodies,

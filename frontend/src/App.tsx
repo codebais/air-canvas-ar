@@ -73,8 +73,9 @@ function App() {
   const spawnPhysicsOnReleaseRef = useRef(spawnPhysicsOnRelease)
   const brushColorRef = useRef(brushColor)
   const brushWidthRef = useRef(brushWidth)
-  const startStrokeButtonRef = useRef<HTMLButtonElement>(null)
+  const dropBallButtonRef = useRef<HTMLButtonElement>(null)
   const undoPhysicsButtonRef = useRef<HTMLButtonElement>(null)
+  const resetSimulationButtonRef = useRef<HTMLButtonElement>(null)
   const clearArtworkButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -283,7 +284,7 @@ function App() {
     // Keep keyboard users from losing focus when Clear disables itself.
     if (wasClearFocused) {
       window.requestAnimationFrame(() => {
-        startStrokeButtonRef.current?.focus()
+        dropBallButtonRef.current?.focus()
       })
     }
   }
@@ -357,8 +358,11 @@ function App() {
     dropStrokesToStage,
     undoLatestStrokeFromStage,
     clearStagePhysics,
+    togglePauseSimulation,
+    resetStageSimulation,
     dynamicBodyCount,
     undoableStrokeCount,
+    isPhysicsPaused,
     physicsStatsRef,
   } = useStagePhysics({
     stageSize,
@@ -430,7 +434,7 @@ function App() {
 
     if (wasUndoFocused && result.remainingUndoCount === 0) {
       window.requestAnimationFrame(() => {
-        startStrokeButtonRef.current?.focus()
+        dropBallButtonRef.current?.focus()
       })
     }
   }
@@ -440,9 +444,37 @@ function App() {
     setStudioStatus('Cleared stage physics bodies')
   }
 
+  const handleToggleSimulationPause = () => {
+    const paused = togglePauseSimulation()
+    setStudioStatus(
+      paused
+        ? 'Simulation paused — physics objects held in place'
+        : 'Simulation resumed',
+    )
+  }
+
+  const handleResetSimulation = () => {
+    const wasResetFocused =
+      document.activeElement === resetSimulationButtonRef.current
+    const { clearedDynamicCount } = resetStageSimulation()
+    setStudioStatus(
+      clearedDynamicCount > 0
+        ? `Reset simulation (cleared ${clearedDynamicCount} physics body(ies))`
+        : 'Simulation reset cleanly',
+    )
+
+    if (wasResetFocused) {
+      window.requestAnimationFrame(() => {
+        dropBallButtonRef.current?.focus()
+      })
+    }
+  }
+
   const toggleCameraShortcutRef = useRef<() => void>(() => {})
   const dropStageBallShortcutRef = useRef<() => void>(() => {})
   const undoStrokeShortcutRef = useRef<() => void>(() => {})
+  const togglePauseShortcutRef = useRef<() => void>(() => {})
+  const resetSimulationShortcutRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     toggleCameraShortcutRef.current = () => {
@@ -472,6 +504,22 @@ function App() {
         setStudioStatus('No spawned physics stroke to undo')
       }
     }
+    togglePauseShortcutRef.current = () => {
+      const paused = togglePauseSimulation()
+      setStudioStatus(
+        paused
+          ? 'Simulation paused — physics objects held in place'
+          : 'Simulation resumed',
+      )
+    }
+    resetSimulationShortcutRef.current = () => {
+      const { clearedDynamicCount } = resetStageSimulation()
+      setStudioStatus(
+        clearedDynamicCount > 0
+          ? `Reset simulation (cleared ${clearedDynamicCount} physics body(ies))`
+          : 'Simulation reset cleanly',
+      )
+    }
   }, [
     cameraState.status,
     stopCamera,
@@ -479,6 +527,8 @@ function App() {
     startCamera,
     dropStageBall,
     undoLatestStrokeFromStage,
+    togglePauseSimulation,
+    resetStageSimulation,
   ])
 
   useEffect(() => {
@@ -504,6 +554,10 @@ function App() {
         dropStageBallShortcutRef.current()
       } else if (action === 'undo-stroke') {
         undoStrokeShortcutRef.current()
+      } else if (action === 'toggle-pause') {
+        togglePauseShortcutRef.current()
+      } else if (action === 'reset-simulation') {
+        resetSimulationShortcutRef.current()
       }
     }
 
@@ -516,6 +570,11 @@ function App() {
   const isError = cameraState.status === 'error'
   const isRequestingOrLive =
     cameraState.status === 'requesting' || cameraState.status === 'live'
+  const physicsStatusLabel = isPhysicsPaused
+    ? 'paused'
+    : dynamicBodyCount > 0
+      ? 'running'
+      : 'ready'
 
   return (
     <main className="app-shell">
@@ -524,6 +583,9 @@ function App() {
         <div className="topbar-badges">
           <p className="camera-status" role="status" aria-live="polite">
             Camera: {cameraState.status}
+          </p>
+          <p className="camera-status" role="status" aria-live="polite">
+            Physics: {physicsStatusLabel}
           </p>
         </div>
       </header>
@@ -564,10 +626,18 @@ function App() {
             <h2 className="control-card-title">Canvas &amp; Physics</h2>
             <div className="artwork-controls">
               <button
+                ref={dropBallButtonRef}
                 type="button"
                 onClick={handleDropStageBall}
               >
                 drop stage ball
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleSimulationPause}
+                aria-pressed={isPhysicsPaused}
+              >
+                {isPhysicsPaused ? 'resume physics' : 'pause physics'}
               </button>
               <button
                 ref={undoPhysicsButtonRef}
@@ -576,6 +646,14 @@ function App() {
                 disabled={undoableStrokeCount === 0}
               >
                 undo physics stroke
+              </button>
+              <button
+                ref={resetSimulationButtonRef}
+                type="button"
+                onClick={handleResetSimulation}
+                disabled={dynamicBodyCount === 0 && !isPhysicsPaused}
+              >
+                reset simulation
               </button>
               <button
                 type="button"
@@ -749,7 +827,6 @@ function App() {
             <div className="debug-details-body">
               <div className="artwork-controls">
                 <button
-                  ref={startStrokeButtonRef}
                   type="button"
                   onClick={handleManualBeginStroke}
                   disabled={isStrokeActive}
@@ -869,7 +946,7 @@ function App() {
           <div className="studio-heading-row">
             <h2>Camera Preview</h2>
             <p className="shortcut-hints">
-              Shortcuts: K camera &middot; B drop ball &middot; U / Ctrl+Z undo stroke
+              Shortcuts: K camera &middot; P pause &middot; R reset &middot; B drop ball &middot; U / Ctrl+Z undo
             </p>
           </div>
           <div className="camera-stage" ref={stageRef}>

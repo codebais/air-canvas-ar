@@ -201,6 +201,43 @@ describe('getVideoAlignedSpawnPoint & createStagePhysicsWorld', () => {
 
     world.dispose()
   })
+
+  it('pauses cleanly without large time jumps on resume and resets full simulation state', () => {
+    const world = createStagePhysicsWorld({ width: 800, height: 450 })
+    const ball = world.spawnBall({ position: { x: 400, y: 120 } })!
+
+    world.stepAtTimestamp(0)
+    world.stepAtTimestamp(17)
+    const beforePauseY = world.getRenderBodies().find((b) => b.id === ball.id)!.y
+    const substepsBeforePause = world.getDiagnostics().totalSubsteps
+    expect(substepsBeforePause).toBe(1)
+
+    // Pausing holds all bodies still and skips steps even as wall-clock advances
+    expect(world.setPaused(true)).toBe(true)
+    expect(world.getDiagnostics().isPaused).toBe(true)
+    expect(world.stepAtTimestamp(5000)).toBe(false)
+    expect(world.stepAtTimestamp(5100)).toBe(false)
+    expect(world.getRenderBodies().find((b) => b.id === ball.id)!.y).toBe(beforePauseY)
+    expect(world.getDiagnostics().totalSubsteps).toBe(substepsBeforePause)
+
+    // Resuming resets frame timing so the long pause does not create a catch-up jump
+    expect(world.setPaused(false)).toBe(false)
+    expect(world.stepAtTimestamp(5200)).toBe(false)
+    expect(world.stepAtTimestamp(5217)).toBe(true)
+    expect(world.getDiagnostics().cappedFrameCount).toBe(0)
+    expect(world.getDiagnostics().totalSubsteps).toBe(substepsBeforePause + 1)
+
+    // Reset simulation clears dynamic objects, resets pause + counters, and keeps walls
+    const resetResult = world.resetSimulation()
+    expect(resetResult.clearedDynamicCount).toBe(1)
+    const afterReset = world.getDiagnostics()
+    expect(afterReset.isPaused).toBe(false)
+    expect(afterReset.dynamicBodyCount).toBe(0)
+    expect(afterReset.staticBodyCount).toBe(4)
+    expect(afterReset.totalSubsteps).toBe(0)
+
+    world.dispose()
+  })
 })
 
 describe('renderPhysicsBodies', () => {

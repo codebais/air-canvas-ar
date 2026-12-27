@@ -2,6 +2,8 @@ export type StudioShortcutAction =
   | 'toggle-camera'
   | 'drop-ball'
   | 'undo-stroke'
+  | 'toggle-pause'
+  | 'reset-simulation'
 
 export interface KeyboardShortcutInput {
   key: string
@@ -51,6 +53,12 @@ export function resolveStudioShortcut(
 
   if (normalizedKey === 'u') {
     return 'undo-stroke'
+  }
+  if (normalizedKey === 'p') {
+    return 'toggle-pause'
+  }
+  if (normalizedKey === 'r') {
+    return 'reset-simulation'
   }
   if (normalizedKey === 'b') {
     return 'drop-ball'

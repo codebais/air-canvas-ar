@@ -44,6 +44,7 @@ export function useStagePhysics({
   const [hasDynamicBodies, setHasDynamicBodies] = useState(false)
   const [dynamicBodyCount, setDynamicBodyCount] = useState(0)
   const [undoableStrokeCount, setUndoableStrokeCount] = useState(0)
+  const [isPhysicsPaused, setIsPhysicsPaused] = useState(false)
 
   const syncUiFromDiagnostics = useCallback((diag: StagePhysicsDiagnostics) => {
     setHasDynamicBodies(diag.dynamicBodyCount > 0)
@@ -53,6 +54,7 @@ export function useStagePhysics({
     setUndoableStrokeCount((prev) =>
       prev === diag.undoStackCount ? prev : diag.undoStackCount,
     )
+    setIsPhysicsPaused((prev) => (prev === diag.isPaused ? prev : diag.isPaused))
   }, [])
 
   useEffect(() => {
@@ -73,10 +75,14 @@ export function useStagePhysics({
       lastUiUpdateMsRef.current = nowMs
 
       const diag = world.getDiagnostics()
-      el.textContent =
-        diag.dynamicBodyCount === 0
-          ? 'Stage physics: idle'
-          : `Stage physics: ${diag.dynamicBodyCount}/${diag.maxDynamicBodies} body(ies) | Parts: ${diag.dynamicPartCount}/${diag.maxWorldParts} | Substeps: ${diag.totalSubsteps}`
+      if (diag.isPaused) {
+        el.textContent = `Stage physics: paused (${diag.dynamicBodyCount}/${diag.maxDynamicBodies} body(ies) | Substeps: ${diag.totalSubsteps})`
+      } else {
+        el.textContent =
+          diag.dynamicBodyCount === 0
+            ? 'Stage physics: idle'
+            : `Stage physics: ${diag.dynamicBodyCount}/${diag.maxDynamicBodies} body(ies) | Parts: ${diag.dynamicPartCount}/${diag.maxWorldParts} | Substeps: ${diag.totalSubsteps}`
+      }
     },
     [],
   )
@@ -106,6 +112,7 @@ export function useStagePhysics({
       setHasDynamicBodies(false)
       setDynamicBodyCount(0)
       setUndoableStrokeCount(0)
+      setIsPhysicsPaused(false)
       updateTelemetryText(performance.now(), true)
       onOverlayNeedsDrawRef.current()
     }
@@ -160,7 +167,7 @@ export function useStagePhysics({
 
   // Only run a fallback RAF loop when no camera tracking loop is driving ticks.
   useEffect(() => {
-    if (isExternalLoopActive || !hasDynamicBodies) {
+    if (isExternalLoopActive || !hasDynamicBodies || isPhysicsPaused) {
       return
     }
 
@@ -186,7 +193,7 @@ export function useStagePhysics({
       }
       worldRef.current?.resetTiming()
     }
-  }, [isExternalLoopActive, hasDynamicBodies, stepPhysicsAt])
+  }, [isExternalLoopActive, hasDynamicBodies, isPhysicsPaused, stepPhysicsAt])
 
   const getPhysicsBodies = useCallback((): readonly PhysicsBodyRenderSnapshot[] => {
     return worldRef.current?.getRenderBodies() ?? []
@@ -377,6 +384,45 @@ export function useStagePhysics({
     return { clearedDynamicCount }
   }, [syncUiFromDiagnostics, updateTelemetryText])
 
+  const togglePauseSimulation = useCallback((): boolean => {
+    const currentStage = stageSizeRef.current
+    if (
+      (!worldRef.current || worldRef.current.isDisposed()) &&
+      currentStage.width > 0 &&
+      currentStage.height > 0
+    ) {
+      worldRef.current = createStagePhysicsWorld(currentStage)
+    }
+
+    const world = worldRef.current
+    if (!world || world.isDisposed()) {
+      return false
+    }
+
+    const nextPaused = world.setPaused(!world.isPaused())
+    syncUiFromDiagnostics(world.getDiagnostics())
+    updateTelemetryText(performance.now(), true)
+    onOverlayNeedsDrawRef.current()
+    return nextPaused
+  }, [syncUiFromDiagnostics, updateTelemetryText])
+
+  const resetStageSimulation = useCallback(() => {
+    const world = worldRef.current
+    if (!world || world.isDisposed()) {
+      setIsPhysicsPaused(false)
+      setDynamicBodyCount(0)
+      setHasDynamicBodies(false)
+      setUndoableStrokeCount(0)
+      return { clearedDynamicCount: 0 }
+    }
+
+    const result = world.resetSimulation()
+    syncUiFromDiagnostics(world.getDiagnostics())
+    updateTelemetryText(performance.now(), true)
+    onOverlayNeedsDrawRef.current()
+    return result
+  }, [syncUiFromDiagnostics, updateTelemetryText])
+
   return {
     stepPhysicsAt,
     getPhysicsBodies,
@@ -390,8 +436,11 @@ export function useStagePhysics({
     dropStrokesToStage,
     undoLatestStrokeFromStage,
     clearStagePhysics,
+    togglePauseSimulation,
+    resetStageSimulation,
     dynamicBodyCount,
     undoableStrokeCount,
+    isPhysicsPaused,
     physicsStatsRef,
   }
 }
