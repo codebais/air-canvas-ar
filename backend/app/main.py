@@ -2,6 +2,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import Settings, get_settings
+from app.routers.health import router as health_router
+from app.routers.snapshots import router as snapshots_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -25,6 +27,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Content-Type", "X-Request-ID"],
     )
     fastapi_app.state.settings = active_settings
+
+    fastapi_app.include_router(health_router)
+    fastapi_app.include_router(snapshots_router)
 
     return fastapi_app
 
