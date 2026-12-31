@@ -382,6 +382,150 @@ body {
   gap: 4px;
 }
 
+.snapshot-mode-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+}
+
+.snapshot-mode-group legend {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-muted);
+  margin-bottom: 4px;
+}
+
+.snapshot-radio-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--touch-target-min);
+  padding: 4px 2px;
+  font-size: 0.9rem;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.snapshot-radio-row input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.snapshot-capture-button {
+  width: 100%;
+  min-height: var(--touch-target-min);
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.snapshot-capture-button:hover:not(:disabled) {
+  background: var(--color-stone);
+  border-color: var(--color-accent);
+}
+
+.snapshot-capture-button:disabled {
+  background: var(--color-stone);
+  color: var(--color-muted);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.snapshot-preview-card {
+  margin-top: 20px;
+  max-width: 960px;
+}
+
+.snapshot-preview-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.snapshot-preview-header h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.snapshot-preview-meta {
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+
+.snapshot-preview-frame {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  background: var(--color-stone);
+}
+
+.snapshot-preview-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 55dvh;
+  object-fit: contain;
+}
+
+.snapshot-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.snapshot-preview-actions button,
+.snapshot-download-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target-min);
+  padding: 8px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 0.88rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.snapshot-preview-actions button:hover:not(:disabled),
+.snapshot-download-link:hover {
+  background: var(--color-stone);
+  border-color: var(--color-accent);
+}
+
+.snapshot-capture-button:focus-visible,
+.snapshot-preview-actions button:focus-visible,
+.snapshot-download-link:focus-visible,
+.snapshot-radio-row input[type='radio']:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.snapshot-privacy-note {
+  margin: 10px 0 0;
+  font-size: 0.84rem;
+  color: var(--color-muted);
+}
+
 .sandbox-panel {
   margin-top: 20px;
   max-width: 960px;

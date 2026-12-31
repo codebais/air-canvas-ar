@@ -27,6 +27,12 @@ import {
 import { EMPTY_POSE_TRACKING_FRAME, type PoseBodyLandmarks } from './poseLandmarks'
 import { resolveStudioShortcut } from './keyboardShortcuts'
 import { PhysicsSandboxPanel } from './PhysicsSandboxPanel'
+import {
+  captureStageSnapshot,
+  formatSnapshotBytes,
+  type CapturedSnapshot,
+  type SnapshotCaptureMode,
+} from './snapshotCapture'
 import type {
   BodySegmentColliderSnapshot,
   HandColliderSnapshot,
@@ -55,6 +61,13 @@ function App() {
   )
   const [smoothingWindow, setSmoothingWindow] = useState(DEFAULT_SMOOTHING_WINDOW)
   const [minPointDistance, setMinPointDistance] = useState(DEFAULT_MIN_POINT_DISTANCE)
+  const [snapshotCaptureMode, setSnapshotCaptureMode] =
+    useState<SnapshotCaptureMode>('composite')
+  const [capturedSnapshot, setCapturedSnapshot] =
+    useState<CapturedSnapshot | null>(null)
+  const [isCapturingSnapshot, setIsCapturingSnapshot] = useState(false)
+  const [snapshotError, setSnapshotError] = useState<string | null>(null)
+  const activeSnapshotUrlRef = useRef<string | null>(null)
   const drawActiveStrokeRef = useRef<((stroke: StrokePath | null) => void) | null>(null)
   const handleStrokeFinalizedRef = useRef<((stroke: StrokePath) => boolean) | null>(null)
   const getPhysicsBodiesRef = useRef<(() => readonly PhysicsBodyRenderSnapshot[]) | null>(null)
@@ -470,6 +483,63 @@ function App() {
     }
   }
 
+  useEffect(() => {
+    return () => {
+      if (activeSnapshotUrlRef.current) {
+        URL.revokeObjectURL(activeSnapshotUrlRef.current)
+        activeSnapshotUrlRef.current = null
+      }
+    }
+  }, [])
+
+  const replaceCapturedSnapshot = useCallback((next: CapturedSnapshot | null) => {
+    if (activeSnapshotUrlRef.current) {
+      URL.revokeObjectURL(activeSnapshotUrlRef.current)
+    }
+    activeSnapshotUrlRef.current = next?.objectUrl ?? null
+    setCapturedSnapshot(next)
+  }, [])
+
+  const handleCaptureSnapshot = async () => {
+    if (isCapturingSnapshot) return
+
+    setSnapshotError(null)
+    setIsCapturingSnapshot(true)
+
+    try {
+      const snapshot = await captureStageSnapshot({
+        stageSize,
+        captureMode: snapshotCaptureMode,
+        video: videoRef.current,
+        videoDimensions,
+        artworkCanvas: artworkCanvasRef.current,
+        overlayCanvas: overlayCanvasRef.current,
+        physicsBodies: readPhysicsBodies(),
+        strokeCount: completedStrokes.length + (isStrokeActive ? 1 : 0),
+        physicsBodyCount: dynamicBodyCount,
+      })
+      replaceCapturedSnapshot(snapshot)
+      setStudioStatus(
+        snapshot.captureMode === 'artwork-only'
+          ? `Captured artwork-only preview (${snapshot.width} x ${snapshot.height}, ${formatSnapshotBytes(snapshot.byteSize)})`
+          : `Captured camera + artwork preview (${snapshot.width} x ${snapshot.height}, ${formatSnapshotBytes(snapshot.byteSize)})`,
+      )
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Unable to capture snapshot.'
+      setSnapshotError(message)
+      setStudioStatus(message)
+    } finally {
+      setIsCapturingSnapshot(false)
+    }
+  }
+
+  const handleDiscardSnapshot = () => {
+    replaceCapturedSnapshot(null)
+    setSnapshotError(null)
+    setStudioStatus('Discarded local snapshot preview')
+  }
+
   const toggleCameraShortcutRef = useRef<() => void>(() => {})
   const dropStageBallShortcutRef = useRef<() => void>(() => {})
   const undoStrokeShortcutRef = useRef<() => void>(() => {})
@@ -714,6 +784,50 @@ function App() {
               Completed strokes: {completedStrokes.length}
               {isStrokeActive ? ' (drawing...)' : ''} | Physics bodies: {dynamicBodyCount}
             </p>
+          </section>
+
+          <section className="control-card" aria-label="Snapshot capture">
+            <h2 className="control-card-title">Snapshot</h2>
+            <fieldset className="snapshot-mode-group">
+              <legend>Capture mode</legend>
+              <label className="snapshot-radio-row">
+                <input
+                  type="radio"
+                  name="snapshot-capture-mode"
+                  value="composite"
+                  checked={snapshotCaptureMode === 'composite'}
+                  onChange={() => setSnapshotCaptureMode('composite')}
+                />
+                Video + visible artwork
+              </label>
+              <label className="snapshot-radio-row">
+                <input
+                  type="radio"
+                  name="snapshot-capture-mode"
+                  value="artwork-only"
+                  checked={snapshotCaptureMode === 'artwork-only'}
+                  onChange={() => setSnapshotCaptureMode('artwork-only')}
+                />
+                Artwork only (no camera)
+              </label>
+            </fieldset>
+            <button
+              type="button"
+              className="snapshot-capture-button"
+              onClick={handleCaptureSnapshot}
+              disabled={
+                isCapturingSnapshot ||
+                stageSize.width <= 0 ||
+                stageSize.height <= 0
+              }
+            >
+              {isCapturingSnapshot ? 'Capturing...' : 'Capture snapshot'}
+            </button>
+            {snapshotError && (
+              <div className="camera-error" role="alert">
+                <p>{snapshotError}</p>
+              </div>
+            )}
           </section>
 
           <section className="control-card brush-section" aria-label="Brush controls">
@@ -969,6 +1083,50 @@ function App() {
               aria-hidden="true"
             />
           </div>
+
+          {capturedSnapshot && (
+            <section
+              className="control-card snapshot-preview-card"
+              aria-label="Snapshot preview"
+            >
+              <div className="snapshot-preview-header">
+                <h3>Snapshot Preview</h3>
+                <span className="snapshot-preview-meta">
+                  {capturedSnapshot.captureMode === 'artwork-only'
+                    ? 'Artwork only'
+                    : 'Video + artwork'}{' '}
+                  &middot; {capturedSnapshot.width} x {capturedSnapshot.height}{' '}
+                  &middot; {formatSnapshotBytes(capturedSnapshot.byteSize)}
+                </span>
+              </div>
+              <div className="snapshot-preview-frame">
+                <img
+                  src={capturedSnapshot.objectUrl}
+                  alt="Local snapshot preview"
+                  className="snapshot-preview-image"
+                />
+              </div>
+              <div className="snapshot-preview-actions">
+                <button type="button" onClick={handleCaptureSnapshot}>
+                  Retake
+                </button>
+                <a
+                  className="snapshot-download-link"
+                  href={capturedSnapshot.objectUrl}
+                  download={`air-canvas-${capturedSnapshot.captureMode}-${capturedSnapshot.capturedAtIso.slice(0, 19).replace(/[:T]/g, '-')}.png`}
+                >
+                  Save PNG
+                </a>
+                <button type="button" onClick={handleDiscardSnapshot}>
+                  Cancel &amp; discard
+                </button>
+              </div>
+              <p className="snapshot-privacy-note">
+                Stored locally in your browser preview only. Nothing is transmitted
+                automatically.
+              </p>
+            </section>
+          )}
 
           <PhysicsSandboxPanel />
         </section>
