@@ -17,6 +17,9 @@ class Settings(BaseSettings):
         default=("http://localhost:5173", "http://127.0.0.1:5173"),
     )
     max_snapshot_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
+    max_snapshot_width: int = Field(default=4096, gt=0)
+    max_snapshot_height: int = Field(default=4096, gt=0)
+    max_snapshot_pixels: int = Field(default=4096 * 4096, gt=0)
     storage_dir: Path = Path("./storage")
 
     model_config = SettingsConfigDict(

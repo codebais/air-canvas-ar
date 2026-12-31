@@ -8,6 +8,7 @@ from app.config import Settings, get_settings
 from app.logging_config import REQUEST_ID_HEADER, configure_logging
 from app.middleware.request_logging import RequestLoggingMiddleware
 from app.routers.health import router as health_router
+from app.routers.snapshots import legacy_alias_router as snapshots_alias_router
 from app.routers.snapshots import router as snapshots_router
 from app.schemas.snapshot import ApiErrorDetail, ApiErrorResponse
 
@@ -76,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     fastapi_app.include_router(health_router)
     fastapi_app.include_router(snapshots_router)
+    fastapi_app.include_router(snapshots_alias_router)
 
     return fastapi_app
 

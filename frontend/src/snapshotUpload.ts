@@ -8,7 +8,7 @@ export interface UploadedSnapshotResource {
   id: string
   share_url: string
   image_url: string
-  mime_type: 'image/png' | 'image/webp'
+  mime_type: 'image/png' | 'image/jpeg'
   byte_size: number
   width: number
   height: number

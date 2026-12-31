@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 SnapshotCaptureMode = Literal["composite", "artwork-only"]
-SnapshotMimeType = Literal["image/png", "image/webp"]
+SnapshotMimeType = Literal["image/png", "image/jpeg"]
 
 
 class SnapshotCreateMetadata(BaseModel):
@@ -13,8 +13,8 @@ class SnapshotCreateMetadata(BaseModel):
 
     capture_mode: SnapshotCaptureMode = "composite"
     title: str | None = Field(default=None, max_length=120)
-    width: int = Field(gt=0, le=4096)
-    height: int = Field(gt=0, le=4096)
+    width: int | None = Field(default=None, gt=0, le=4096)
+    height: int | None = Field(default=None, gt=0, le=4096)
     stroke_count: int = Field(default=0, ge=0, le=5000)
     physics_body_count: int = Field(default=0, ge=0, le=500)
 

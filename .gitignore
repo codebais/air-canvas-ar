@@ -17,5 +17,9 @@ dist/
 # macOS
 .DS_Store
 
+# Storage & local test uploads
+storage/
+backend/storage/
+
 # Logs
 *.log
