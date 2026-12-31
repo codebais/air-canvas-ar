@@ -33,6 +33,12 @@ import {
   type CapturedSnapshot,
   type SnapshotCaptureMode,
 } from './snapshotCapture'
+import {
+  MAX_SNAPSHOT_TITLE_LENGTH,
+  SnapshotUploadError,
+  uploadSnapshotWithConsent,
+  type SnapshotUploadSuccess,
+} from './snapshotUpload'
 import type {
   BodySegmentColliderSnapshot,
   HandColliderSnapshot,
@@ -67,7 +73,14 @@ function App() {
     useState<CapturedSnapshot | null>(null)
   const [isCapturingSnapshot, setIsCapturingSnapshot] = useState(false)
   const [snapshotError, setSnapshotError] = useState<string | null>(null)
+  const [hasUploadConsent, setHasUploadConsent] = useState(false)
+  const [snapshotTitle, setSnapshotTitle] = useState('')
+  const [isUploadingSnapshot, setIsUploadingSnapshot] = useState(false)
+  const [uploadErrorMessage, setUploadErrorMessage] = useState<string | null>(null)
+  const [uploadedSnapshotResult, setUploadedSnapshotResult] =
+    useState<SnapshotUploadSuccess | null>(null)
   const activeSnapshotUrlRef = useRef<string | null>(null)
+  const uploadAbortControllerRef = useRef<AbortController | null>(null)
   const drawActiveStrokeRef = useRef<((stroke: StrokePath | null) => void) | null>(null)
   const handleStrokeFinalizedRef = useRef<((stroke: StrokePath) => boolean) | null>(null)
   const getPhysicsBodiesRef = useRef<(() => readonly PhysicsBodyRenderSnapshot[]) | null>(null)
@@ -485,6 +498,8 @@ function App() {
 
   useEffect(() => {
     return () => {
+      uploadAbortControllerRef.current?.abort()
+      uploadAbortControllerRef.current = null
       if (activeSnapshotUrlRef.current) {
         URL.revokeObjectURL(activeSnapshotUrlRef.current)
         activeSnapshotUrlRef.current = null
@@ -493,11 +508,17 @@ function App() {
   }, [])
 
   const replaceCapturedSnapshot = useCallback((next: CapturedSnapshot | null) => {
+    uploadAbortControllerRef.current?.abort()
+    uploadAbortControllerRef.current = null
     if (activeSnapshotUrlRef.current) {
       URL.revokeObjectURL(activeSnapshotUrlRef.current)
     }
     activeSnapshotUrlRef.current = next?.objectUrl ?? null
     setCapturedSnapshot(next)
+    // Require fresh explicit confirmation for every new capture.
+    setHasUploadConsent(false)
+    setUploadErrorMessage(null)
+    setUploadedSnapshotResult(null)
   }, [])
 
   const handleCaptureSnapshot = async () => {
@@ -536,8 +557,52 @@ function App() {
 
   const handleDiscardSnapshot = () => {
     replaceCapturedSnapshot(null)
+    setSnapshotTitle('')
     setSnapshotError(null)
+    setIsUploadingSnapshot(false)
     setStudioStatus('Discarded local snapshot preview')
+  }
+
+  const handleConfirmUploadSnapshot = async () => {
+    if (!capturedSnapshot || !hasUploadConsent || isUploadingSnapshot) {
+      return
+    }
+
+    const controller = new AbortController()
+    uploadAbortControllerRef.current = controller
+    setIsUploadingSnapshot(true)
+    setUploadErrorMessage(null)
+
+    try {
+      const uploaded = await uploadSnapshotWithConsent({
+        snapshot: capturedSnapshot,
+        hasExplicitConsent: hasUploadConsent,
+        title: snapshotTitle,
+        signal: controller.signal,
+      })
+      if (uploadAbortControllerRef.current !== controller) {
+        return
+      }
+      setUploadedSnapshotResult(uploaded)
+      setStudioStatus(`Snapshot uploaded (${uploaded.snapshot.id})`)
+    } catch (error) {
+      if (uploadAbortControllerRef.current !== controller) {
+        return
+      }
+      const message =
+        error instanceof SnapshotUploadError && error.requestId
+          ? `${error.message} (Request ID: ${error.requestId})`
+          : error instanceof Error
+            ? error.message
+            : 'Snapshot upload failed.'
+      setUploadErrorMessage(message)
+      setStudioStatus(message)
+    } finally {
+      if (uploadAbortControllerRef.current === controller) {
+        uploadAbortControllerRef.current = null
+        setIsUploadingSnapshot(false)
+      }
+    }
   }
 
   const toggleCameraShortcutRef = useRef<() => void>(() => {})
@@ -1121,9 +1186,58 @@ function App() {
                   Cancel &amp; discard
                 </button>
               </div>
+              <div className="snapshot-upload-panel">
+                <div className="snapshot-title-field">
+                  <label htmlFor="snapshot-title-input">
+                    Snapshot title (optional)
+                  </label>
+                  <input
+                    id="snapshot-title-input"
+                    type="text"
+                    maxLength={MAX_SNAPSHOT_TITLE_LENGTH}
+                    placeholder="e.g. Air wave sketch"
+                    value={snapshotTitle}
+                    onChange={(event) => setSnapshotTitle(event.target.value)}
+                  />
+                </div>
+                <label className="corner-toggle">
+                  <input
+                    type="checkbox"
+                    checked={hasUploadConsent}
+                    onChange={(event) => {
+                      setHasUploadConsent(event.target.checked)
+                      setUploadErrorMessage(null)
+                    }}
+                  />
+                  I confirm uploading this single snapshot (camera video stays local)
+                </label>
+                <div className="snapshot-preview-actions">
+                  <button
+                    type="button"
+                    className="snapshot-upload-button"
+                    onClick={handleConfirmUploadSnapshot}
+                    disabled={!hasUploadConsent || isUploadingSnapshot}
+                  >
+                    {isUploadingSnapshot ? 'Uploading...' : 'Confirm & upload snapshot'}
+                  </button>
+                </div>
+                {uploadErrorMessage && (
+                  <div className="camera-error" role="alert">
+                    <p>{uploadErrorMessage}</p>
+                  </div>
+                )}
+                {uploadedSnapshotResult && (
+                  <div className="snapshot-upload-success" role="status" aria-live="polite">
+                    <p>
+                      Uploaded snapshot {uploadedSnapshotResult.snapshot.id}. Share link:{' '}
+                      <code>{uploadedSnapshotResult.snapshot.share_url}</code>
+                    </p>
+                  </div>
+                )}
+              </div>
               <p className="snapshot-privacy-note">
-                Stored locally in your browser preview only. Nothing is transmitted
-                automatically.
+                Stored locally in your browser preview until you check consent and confirm
+                upload.
               </p>
             </section>
           )}

@@ -526,6 +526,77 @@ body {
   color: var(--color-muted);
 }
 
+.snapshot-upload-panel {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--glass-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.snapshot-title-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.86rem;
+  color: var(--color-text);
+}
+
+.snapshot-title-field input[type='text'] {
+  width: 100%;
+  min-height: var(--touch-target-min);
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.snapshot-title-field input[type='text']:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.snapshot-upload-button {
+  min-height: var(--touch-target-min);
+  padding: 8px 14px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-control);
+  background: var(--color-accent);
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.snapshot-upload-button:disabled {
+  background: var(--color-stone);
+  border-color: var(--color-border);
+  color: var(--color-muted);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.snapshot-upload-button:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.snapshot-upload-success {
+  padding: 10px 12px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-control);
+  background: #edf4ef;
+  color: var(--color-text);
+  font-size: 0.86rem;
+}
+
+.snapshot-upload-success p {
+  margin: 0;
+  color: var(--color-text);
+}
+
 .sandbox-panel {
   margin-top: 20px;
   max-width: 960px;
